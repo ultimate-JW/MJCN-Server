@@ -857,6 +857,7 @@ def _tokenize_query(query: str) -> list[str]:
 
 def _notice_to_payload(notice: Notice) -> dict[str, Any]:
     return {
+        'id': notice.pk,
         'title': notice.title,
         'url': notice.url,
         'source': notice.source,

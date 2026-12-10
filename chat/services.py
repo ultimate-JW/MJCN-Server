@@ -15,6 +15,7 @@ from django.conf import settings
 from notices.ai.client import AIClientError, AIResponseParseError, get_client
 
 from . import prompts
+from .blocks import BLOCK_PROMPT
 from .models import CHAT_CATEGORIES, ChatMessage
 from .tools import TOOLS_SCHEMA, dispatch_tool_call, serialize_tool_result
 
@@ -72,19 +73,19 @@ def generate_assistant_reply(
       2. OpenAI chat completion 호출 (tools=TOOLS_SCHEMA)
       3. 응답이 tool_calls면 dispatch_tool_call로 실행 → messages에 tool 결과 추가 → 재호출
       4. 최대 _MAX_TOOL_ROUNDS회까지 반복 (무한 루프 방어)
-      5. 최종 텍스트 응답 + 누적된 참조 항목(refs) 반환
+      5. 최종 JSON 응답 원문 + 누적된 참조 항목(refs) 반환
 
     tool 호출은 AI 판단 — 일반 잡담은 tool 안 부르고 일반 응답만 함.
     "시간표 짜줘"·"몇 학기 남았어" 류의 데이터 의존 질문에서만 tool 호출.
 
     반환:
       (assistant_text, refs)
-        - assistant_text: AI 자연어 응답
+        - assistant_text: 블록 검증 전 모델 응답 문자열
         - refs: search_notices / search_information이 반환한 결과의
-                [{type, title, url}] snapshot (중복 dedup). 그 외 tool은 미적재.
+                {type, title, url} snapshot. 공지 PK가 확인되면 id도 포함한다.
                 프론트는 이걸 카드 UI에 그대로 사용 (#147).
     """
-    system_parts = [prompts.CHAT_SYSTEM]
+    system_parts = [prompts.CHAT_SYSTEM, BLOCK_PROMPT]
     user_context = prompts.build_user_context(user)
     if user_context:
         system_parts.append(user_context)
@@ -101,6 +102,7 @@ def generate_assistant_reply(
             response = client.chat.completions.create(
                 model=settings.OPENAI_MODEL,
                 messages=api_messages,
+                response_format={'type': 'json_object'},
                 tools=TOOLS_SCHEMA,
                 timeout=settings.OPENAI_REQUEST_TIMEOUT,
             )
@@ -135,6 +137,7 @@ def generate_assistant_reply(
         response = client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=api_messages,
+            response_format={'type': 'json_object'},
             timeout=settings.OPENAI_REQUEST_TIMEOUT,
         )
     except Exception as e:
@@ -173,7 +176,10 @@ def _accumulate_refs(
         if key in seen:
             continue
         seen.add(key)
-        refs.append({'type': ref_type, 'title': title, 'url': url})
+        ref = {'type': ref_type, 'title': title, 'url': url}
+        if ref_type == 'notice' and type(item.get('id')) is int and item['id'] > 0:
+            ref['id'] = item['id']
+        refs.append(ref)
 
 
 def _assistant_tool_call_message(msg, tool_calls) -> dict:

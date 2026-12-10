@@ -216,8 +216,10 @@ class EffectiveContentRoutingTests(TestCase):
         self.assertEqual(n.ai_result.status, 'empty_content')
 
         # VLM이 extracted_content를 채움 → content_hash 변경
-        n.extracted_content = '이미지에서 추출한 풍부한 본문임. LLM이 의미있는 처리를 하기에 충분한 길이.'
-        n.save()
+        extracted = '이미지에서 추출한 풍부한 본문임. LLM이 의미있는 처리를 하기에 충분한 길이.'
+        with patch.object(vlm, 'extract_text_from_images', return_value=extracted):
+            self.assertEqual(vlm.process_notice_image(n), 'success')
+        self.assertTrue(processor.get_pending_notices().filter(pk=n.pk).exists())
 
         # 다시 process_notice 호출 → 본문 변경 감지로 재처리
         with patch.object(pipeline, 'classify', return_value='행동형'), \

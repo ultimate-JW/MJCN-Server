@@ -81,16 +81,16 @@ class NoticeUpsertTests(TestCase):
         bad = self._make_notice(url='https://www.mju.ac.kr/notice/2')
 
         from django.db import IntegrityError
-        original = Notice.objects.update_or_create
+        original = self.crawler._upsert
         call_count = {'n': 0}
 
-        def flaky(**kwargs):
+        def flaky(notice):
             call_count['n'] += 1
             if call_count['n'] == 1:
                 raise IntegrityError('forced')
-            return original(**kwargs)
+            return original(notice)
 
-        with patch.object(Notice.objects, 'update_or_create', side_effect=flaky):
+        with patch.object(self.crawler, '_upsert', side_effect=flaky):
             result = self.crawler.save([good, bad])
 
         self.assertEqual(result.failed, 1)

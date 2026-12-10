@@ -23,6 +23,7 @@ from .serializers import (
     ChatRoomListSerializer,
     classify_attachment,
 )
+from .blocks import BLOCK_VERSION, build_reply
 from .services import classify_and_title, generate_assistant_reply
 
 
@@ -161,10 +162,12 @@ class ChatRoomViewSet(
         recent.reverse()  # 호출 시점에 시간 순으로
 
         # 응답 실패 시 AIClientError/AIResponseParseError raise → view가 503 처리
-        assistant_text, refs = generate_assistant_reply(self.request.user, recent)
+        raw_reply, refs = generate_assistant_reply(self.request.user, recent)
 
+        assistant_text, blocks = build_reply(raw_reply, refs)
+        referenced_items = [{k: ref[k] for k in ('type', 'title', 'url')} for ref in refs]
         return self._save_assistant_message(
-            room_id, assistant_text, title, category, refs,
+            room_id, assistant_text, title, category, referenced_items, blocks,
         )
 
     def _save_user_message(self, room_pk, content: str, attachments: list):
@@ -197,7 +200,7 @@ class ChatRoomViewSet(
         return room.id, user_msg, is_first_message
 
     def _save_assistant_message(
-        self, room_id, assistant_text: str, title, category, refs: list,
+        self, room_id, assistant_text: str, title, category, refs: list, blocks: list,
     ):
         """트랜잭션 2: assistant_msg 저장 + room 메타 갱신. 락 시간 = INSERT/UPDATE 시간만.
 
@@ -217,6 +220,8 @@ class ChatRoomViewSet(
                 role=ChatMessage.ROLE_ASSISTANT,
                 content=assistant_text,
                 referenced_items=refs,
+                schema_version=BLOCK_VERSION,
+                blocks=blocks,
             )
             room.last_message_preview = assistant_text[:200]
             update_fields = ['last_message_preview', 'updated_at']
