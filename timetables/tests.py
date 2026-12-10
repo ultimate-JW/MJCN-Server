@@ -1,4 +1,5 @@
 from datetime import time
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -759,6 +760,31 @@ class PipelineTests(TestCase):
                 self.assertIn(key, plan)
             # offerings는 CourseOffering 인스턴스 리스트
             self.assertTrue(all(isinstance(o, CourseOffering) for o in plan['offerings']))
+
+    def test_분반_조회_순서가_달라도_제한된_탐색에서_최고점_시간표_추천(self):
+        user = _make_user()
+        offerings = []
+        for i, category in enumerate(['전공선택', '전공필수', '공통교양', '전공선택']):
+            course = _make_course(course_code=f'P{i}', category=category)
+            offering = _make_offering(course, section_no=f'0{i}')
+            _add_schedule(offering, '월', time(10 + i), time(11 + i))
+            offerings.append(offering)
+
+        # 3학점 과목 4개, 최대 6학점이므로 전체 시간표는 단일 4개 + 두 과목 조합 6개.
+        prefs = {'max_credits': 6, 'min_credits': 6}
+        best = recommend_timetables(user, 2026, 1, prefs)['plans'][0]
+        self.assertCountEqual(best['offerings'], [offerings[1], offerings[2]])
+
+        for order in (offerings, offerings[::-1]):
+            with (
+                self.subTest(first=order[0].section_no),
+                patch('timetables.services.pipeline.expand_to_offerings', return_value=order),
+                patch('timetables.services.pipeline.MAX_RAW_COMBOS', 2),
+            ):
+                result = recommend_timetables(user, 2026, 1, prefs)
+                self.assertLessEqual(len(result['plans']), 2)
+                self.assertEqual(result['plans'][0]['score'], best['score'])
+                self.assertCountEqual(result['plans'][0]['offerings'], best['offerings'])
 
     def test_PREFERENCE_FIELDS_7개(self):
         """결정 3 — 7필드 유지 가드레일."""

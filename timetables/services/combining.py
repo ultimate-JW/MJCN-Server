@@ -5,7 +5,7 @@
 
 알고리즘:
 1. 같은 Course의 분반들은 그룹화 (DFS 한 레벨에서 OR 선택 — 둘 다 동시 선택 차단)
-2. course 단위로 DFS — 각 단계에서 (a) 이 course 안 듣기 (b) 분반 중 하나 듣기
+2. 입력된 과목 순위대로 DFS — 수강 가능한 분반을 선택하는 조합부터 탐색한 뒤 해당 과목을 건너뜀
 3. 가지치기: 학점 초과 / 충돌 발생 시 즉시 중단 (hard)
 4. min_credits는 soft (점수 패널티) — DFS에선 안 거름 (#97 결정 3)
 """
@@ -37,10 +37,7 @@ def generate_combinations(offerings, max_credits: int):
                 yield tuple(chosen)
             return
 
-        # (a) 이 course 안 듣기 — 다음 course로
-        yield from dfs(idx + 1, chosen, acc_bitmap, acc_credits)
-
-        # (b) 이 course의 분반 중 하나 선택
+        # 조합 수 상한에 도달하기 전에 추천 순위가 높은 과목의 분반을 먼저 시도한다.
         for offering in course_groups[idx]:
             cost = offering.course.credits
             if acc_credits + cost > max_credits:
@@ -54,5 +51,7 @@ def generate_combinations(offerings, max_credits: int):
                 acc_credits + cost,
             )
             chosen.pop()
+
+        yield from dfs(idx + 1, chosen, acc_bitmap, acc_credits)
 
     yield from dfs(0, [], 0, 0)
