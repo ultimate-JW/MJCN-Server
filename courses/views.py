@@ -166,7 +166,17 @@ class CompletionStatusView(APIView):
     """GET /api/v1/courses/status/ - 이수현황 분석"""
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses={200: CompletionStatusSerializer})
+    @extend_schema(
+        summary='졸업요건 대비 이수현황 조회',
+        description=(
+            '전체 이수학점은 `total_completed`를 사용합니다. '
+            '다른 분류의 초과학점은 자유선택 요건에도 인정되므로 분류별 이수학점의 합은 전체 이수학점과 다를 수 있습니다.\n\n'
+            '예를 들어 졸업요건이 130학점이고 전공필수 과목만 45학점 이수한 경우, '
+            '전공필수 요건이 42학점이면 전공필수에는 45학점, 자유선택에는 3학점이 표시됩니다. '
+            '이때 `total_completed`는 45이고 `total_remaining`은 85입니다.'
+        ),
+        responses={200: CompletionStatusSerializer},
+    )
     def get(self, request):
         # 집계 로직은 services.build_completion_status로 추출 — chat tool과 공유 (#브리핑).
         data = build_completion_status(request.user)
