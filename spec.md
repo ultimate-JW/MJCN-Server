@@ -1015,6 +1015,12 @@ PendingSignup row는 `code_expires_at` 경과 후에도 자동 삭제되지 않�
 - AI API 호출 → 응답 저장 → JSON 응답 반환
 - AI가 `search_notices` / `search_information` tool을 호출하면 그 결과의 `title`·`url`을 `ChatMessage.referenced_items`에 snapshot으로 같이 적재 — 프론트는 markdown 파싱 없이 카드 UI 렌더에 그대로 사용
 
+같은 방에서 답변 생성 중 들어온 메시지는 DB에 대기시킨다. 바로 완료되면 기존처럼 HTTP 201과 assistant 메시지를 반환한다. 대기 접수 시 HTTP 202와 user 메시지를 반환한다. 앱은 채팅방 상세를 다시 조회해 해당 메시지의 `queue_status`(queued / processing / answered / failed)와 `reply_id`를 확인한다. 기존 메시지에는 두 필드가 null일 수 있다.
+
+현재 턴에 도구 호출 기회가 남으면 도구 실행 직후 그 시점까지 도착한 대기 메시지를 순서대로 모델에 전달한다. 이때 여러 질문이 같은 답변 ID를 공유한다. 최종 답변 생성 중이거나 도구 호출 한도에 도달한 후 들어온 메시지는 다음 턴에서 처리한다. 한 턴의 생성이 실패하면 그 턴에서 처리하던 질문은 failed가 되고 아직 읽지 않은 질문은 대기열에 남는다.
+
+웹 서버와 같은 DB·모델 설정으로 `python manage.py migrate`를 적용하고, **대기 메시지 워커** `python manage.py process_chat_queue`를 별도 프로세스로 상시 실행한다. `--once`는 현재 처리 가능한 대기열을 비우고 종료한다. 비정상 종료 후 15분간 처리 권한이 갱신되지 않은 턴은 워커가 다시 선점한다.
+
 #### 5.2.4 첨부파일 전송
 
 - 이미지, 동영상, 파일 첨부 가능
@@ -1926,7 +1932,7 @@ score = 콘텐츠 태그 토큰과 하나라도 겹치는 사용자 관심사의
 | POST | `/api/v1/chat/rooms/` | O | 새 채팅방 생성 |
 | GET | `/api/v1/chat/rooms/<id>/` | O | 채팅방 상세 (메시지 히스토리) |
 | DELETE | `/api/v1/chat/rooms/<id>/` | O | 채팅방 삭제 |
-| POST | `/api/v1/chat/rooms/<id>/messages/` | O | 메시지 전송 + AI 응답 |
+| POST | `/api/v1/chat/rooms/<id>/messages/` | O | 메시지 전송 — 완료 시 201(답변), 대기 시 202(사용자 메시지). 상태 조회는 5.2.3 참고 |
 | POST | `/api/v1/chat/rooms/<id>/messages/` | O | 첨부파일 전송 (multipart) |
 
 ### 6.6 수강/졸업 관리 (courses)

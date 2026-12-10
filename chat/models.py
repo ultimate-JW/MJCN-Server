@@ -39,6 +39,9 @@ class ChatRoom(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='생성 시각')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='갱신 시각')
 
+    queue_token = models.UUIDField(null=True, editable=False)
+    queue_lease_until = models.DateTimeField(null=True, editable=False)
+
     class Meta:
         ordering = ['-updated_at']
         verbose_name = '채팅방'
@@ -66,6 +69,15 @@ class ChatMessage(models.Model):
     )
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, verbose_name='역할')
     content = models.TextField(verbose_name='메시지 내용')
+    class State(models.TextChoices):
+        QUEUED = 'queued', '대기'
+        PROCESSING = 'processing', '처리 중'
+        ANSWERED = 'answered', '응답 완료'
+        FAILED = 'failed', '실패'
+
+    # 기존 메시지와 assistant 답변에는 대기열 상태가 없다.
+    queue_status = models.CharField(max_length=10, choices=State, null=True, db_index=True)
+    reply = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, related_name='+')
     schema_version = models.PositiveSmallIntegerField(null=True, blank=True)
     blocks = models.JSONField(default=list, blank=True)
     referenced_items = models.JSONField(

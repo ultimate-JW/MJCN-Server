@@ -62,6 +62,7 @@ class ChatAttachmentSerializer(serializers.ModelSerializer):
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
+    reply_id = serializers.IntegerField(read_only=True, allow_null=True, help_text='이 질문을 처리한 assistant 메시지 ID')
     schema_version = serializers.IntegerField(
         read_only=True, allow_null=True, help_text='새 assistant 메시지는 1, 사용자·기존 메시지는 null.',
     )
@@ -73,7 +74,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChatMessage
-        fields = ['id', 'role', 'content', 'schema_version', 'blocks', 'referenced_items', 'created_at', 'attachments']
+        fields = ['id', 'role', 'content', 'queue_status', 'reply_id', 'schema_version', 'blocks', 'referenced_items', 'created_at', 'attachments']
         read_only_fields = fields
 
 

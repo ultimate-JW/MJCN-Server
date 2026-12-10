@@ -153,8 +153,8 @@ class SendMessageTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user_a)
 
-    @patch('chat.views.generate_assistant_reply', return_value=('AI 응답입니다.', []))
-    @patch('chat.views.classify_and_title', return_value=('수강신청 문의', '수강·졸업'))
+    @patch('chat.queue.generate_assistant_reply', return_value=('AI 응답입니다.', []))
+    @patch('chat.queue.classify_and_title', return_value=('수강신청 문의', '수강·졸업'))
     def test_first_message_creates_title_and_category(self, mock_classify, mock_reply):
         res = self.client.post(
             messages_url(self.room.id),
@@ -182,8 +182,8 @@ class SendMessageTests(TestCase):
         self.assertEqual((msgs[0].role, msgs[0].content), ('user', '수강신청 언제 시작해?'))
         self.assertEqual((msgs[1].role, msgs[1].content), ('assistant', 'AI 응답입니다.'))
 
-    @patch('chat.views.generate_assistant_reply', return_value=('두 번째 응답', []))
-    @patch('chat.views.classify_and_title', return_value=('새 제목', '기타'))
+    @patch('chat.queue.generate_assistant_reply', return_value=('두 번째 응답', []))
+    @patch('chat.queue.classify_and_title', return_value=('새 제목', '기타'))
     def test_second_message_does_not_overwrite_title(self, mock_classify, mock_reply):
         # 첫 메시지 후 title 이미 채워진 상태
         self.room.title = '이미 정해진 제목'
@@ -204,8 +204,8 @@ class SendMessageTests(TestCase):
         self.assertEqual(self.room.title, '이미 정해진 제목')
         self.assertEqual(self.room.category, '공모전')
 
-    @patch('chat.views.generate_assistant_reply', return_value=('응답', []))
-    @patch('chat.views.classify_and_title', return_value=('t', '기타'))
+    @patch('chat.queue.generate_assistant_reply', return_value=('응답', []))
+    @patch('chat.queue.classify_and_title', return_value=('t', '기타'))
     @override_settings(OPENAI_CHAT_CONTEXT_MESSAGES=3)
     def test_context_window_passes_only_last_n_messages(self, mock_classify, mock_reply):
         # 기존 메시지 5개 + 새 user 메시지 1개 = 6개. context=3이면 마지막 3개만 전달.
@@ -225,8 +225,8 @@ class SendMessageTests(TestCase):
         self.assertEqual(history_arg[-1].content, '새 질문')
         self.assertEqual(history_arg[-1].role, 'user')
 
-    @patch('chat.views.generate_assistant_reply', return_value=('AI 응답', []))
-    @patch('chat.views.classify_and_title', side_effect=AIClientError('boom'))
+    @patch('chat.queue.generate_assistant_reply', return_value=('AI 응답', []))
+    @patch('chat.queue.classify_and_title', side_effect=AIClientError('boom'))
     def test_classify_failure_falls_back_and_continues(self, mock_classify, mock_reply):
         # #141 — classify_and_title 실패해도 fallback(title='' / category='기타') 후
         # 응답 생성까지 진행. user 메시지는 살아남음.
@@ -273,7 +273,7 @@ class SendMessageAttachmentTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    @patch('chat.views.generate_assistant_reply', return_value=('첨부 확인했습니다.', []))
+    @patch('chat.queue.generate_assistant_reply', return_value=('첨부 확인했습니다.', []))
     def test_image_attachment_saved(self, mock_reply):
         image = SimpleUploadedFile('photo.png', b'\x89PNG\r\n\x1a\nfake', content_type='image/png')
         res = self.client.post(
@@ -288,7 +288,7 @@ class SendMessageAttachmentTests(TestCase):
         self.assertEqual(attach.file_type, 'image')
         self.assertEqual(attach.original_name, 'photo.png')
 
-    @patch('chat.views.generate_assistant_reply', return_value=('OK', []))
+    @patch('chat.queue.generate_assistant_reply', return_value=('OK', []))
     def test_document_attachment_saved(self, mock_reply):
         pdf = SimpleUploadedFile('report.pdf', b'%PDF-1.4 fake', content_type='application/pdf')
         res = self.client.post(
@@ -300,7 +300,7 @@ class SendMessageAttachmentTests(TestCase):
         attach = self.room.messages.filter(role='user').last().attachments.first()
         self.assertEqual(attach.file_type, 'document')
 
-    @patch('chat.views.generate_assistant_reply', return_value=('OK', []))
+    @patch('chat.queue.generate_assistant_reply', return_value=('OK', []))
     def test_multiple_attachments(self, mock_reply):
         img = SimpleUploadedFile('a.jpg', b'fake', content_type='image/jpeg')
         pdf = SimpleUploadedFile('b.pdf', b'fake', content_type='application/pdf')
@@ -344,7 +344,7 @@ class SendMessageAttachmentTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(ChatAttachment.objects.count(), 0)
 
-    @patch('chat.views.generate_assistant_reply', return_value=('OK', []))
+    @patch('chat.queue.generate_assistant_reply', return_value=('OK', []))
     def test_no_attachments_field_works_like_json(self, mock_reply):
         # multipart인데 attachments 안 보내도 텍스트 흐름 그대로
         res = self.client.post(
@@ -355,7 +355,7 @@ class SendMessageAttachmentTests(TestCase):
         self.assertEqual(res.status_code, 201)
         self.assertEqual(ChatAttachment.objects.count(), 0)
 
-    @patch('chat.views.generate_assistant_reply', side_effect=AIClientError('boom'))
+    @patch('chat.queue.generate_assistant_reply', side_effect=AIClientError('boom'))
     def test_ai_reply_failure_keeps_user_message_and_attachments(self, mock_reply):
         # #141 — generate_assistant_reply 실패 시 user 메시지·첨부는 살아남음.
         # 503 응답으로 사용자에게 재전송 안내, 단 컨텍스트 일관성 유지.
@@ -1280,7 +1280,7 @@ class ChatMessageReferencedItemsTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
-    @patch('chat.views.generate_assistant_reply')
+    @patch('chat.queue.generate_assistant_reply')
     def test_read_blocks_round_trip(self, generate):
         generate.return_value = (
             '{"markdown":"안내","card":{"sections":[{"bullets":[]},{"bullets":["","접수 기간"]}]}}',
@@ -1303,7 +1303,7 @@ class ChatMessageReferencedItemsTests(TestCase):
         self.assertEqual(history[1]['blocks'], [])
         self.assertIsNone(history[1]['schema_version'])
 
-    @patch('chat.views.generate_assistant_reply', return_value=(
+    @patch('chat.queue.generate_assistant_reply', return_value=(
         '{"markdown":"안내","card":{"sections":[]}}',
         [{'type': 'notice', 'title': '공지', 'url': 'https://mju.ac.kr/a'}],
     ))
