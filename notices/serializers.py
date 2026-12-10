@@ -1,11 +1,29 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .crawlers.base import _DEPT_PREFIX_RE
 from .models import Notice, NoticeAIResult, compute_content_hash
 
 
+@extend_schema_field({
+    'type': 'array',
+    'items': {
+        'type': 'object', 'required': ['title', 'items'],
+        'properties': {
+            'title': {'type': 'string'},
+            'items': {'type': 'array', 'items': {'type': 'string'}},
+        },
+    },
+    'example': [{'title': '신청 일정', 'items': ['신청 마감 17일']}],
+})
+class NoticeCardsField(serializers.JSONField):
+    """B01 핵심 정리 카드의 섹션 목록."""
+
+
 class NoticeAIResultSerializer(serializers.ModelSerializer):
-    """공지 상세 응답에 포함되는 AI 처리 결과."""
+    """현재 본문의 처리 결과. success일 때 요약과 카드를 표시한다."""
+
+    cards = NoticeCardsField(read_only=True, help_text='대기·처리 중·실패 시 빈 배열.')
 
     class Meta:
         model = NoticeAIResult
@@ -69,7 +87,10 @@ class NoticeDetailSerializer(_NoticeBaseSerializerMixin, serializers.ModelSerial
     source_label = serializers.CharField(source='get_source_display', read_only=True)
     department_display = serializers.SerializerMethodField()
     title_without_dept = serializers.SerializerMethodField()
-    ai_result = NoticeAIResultSerializer(read_only=True)
+    ai_result = NoticeAIResultSerializer(
+        read_only=True, allow_null=True,
+        help_text='처리 결과가 없으면 null. 변경된 본문의 재처리 대기 중에는 pending이며 기존 요약과 카드를 숨긴다.',
+    )
 
     class Meta:
         model = Notice
