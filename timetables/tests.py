@@ -726,6 +726,19 @@ class PipelineTests(TestCase):
         self.assertEqual(result['plans'], [])
         self.assertEqual(result['note'], 'insufficient_candidates')
 
+    def test_앞_다섯_분반이_금지_요일이면_여섯번째_분반_추천(self):
+        user = _make_user()
+        course = _make_course()
+        for section in range(1, 6):
+            offering = _make_offering(course, section_no=f'{section:02d}')
+            _add_schedule(offering, '월', time(10), time(11))
+        eligible = _make_offering(course, section_no='06')
+        _add_schedule(eligible, '목', time(10), time(11))
+
+        result = recommend_timetables(user, year=2026, semester=1, payload={'banned_days': ['월']})
+
+        self.assertEqual([plan['offerings'] for plan in result['plans']], [[eligible]])
+
     def test_recommend_timetables_smoke_응답_구조(self):
         """최소 fixture로 1+ plan 반환 + 응답 키 구조 검증."""
         user = _make_user(email='m6@mju.ac.kr')

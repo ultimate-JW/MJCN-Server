@@ -32,7 +32,7 @@ TOP_N = 3                       # STEP 7 반환 plan 수 (#97 결정 9 — 시�
 # explosion 방지 가지치기 (시드 검증으로 실측 추가, 2026-05-27):
 # - 한 course 분반이 평균 9개 (공통교양 영어1 등 다분반) → 분기 폭 줄이기
 # - 분반 캡 5 + raw 누적 캡 5000 으로 응답시간 1초 이내 안정화
-MAX_SECTIONS_PER_COURSE = 5     # STEP 3.5 — 한 Course당 분반 최대 N개
+MAX_SECTIONS_PER_COURSE = 5     # STEP 4 — 사용자 조건을 통과한 과목별 분반 수 상한
 MAX_RAW_COMBOS = 5000           # STEP 5 — 누적 조합 cap (안전망)
 
 PREFERENCE_FIELDS = (
@@ -87,25 +87,22 @@ def recommend_timetables(user, year: int, semester: int, payload: dict) -> dict:
 
     # STEP 3: 분반 확장
     offerings = expand_to_offerings(courses, year, semester)
-    if not offerings:
-        return {'plans': [], 'note': Note.INSUFFICIENT_CANDIDATES}
-
-    # STEP 3.5: 분반 캡 — 한 Course당 분반 N개로 제한 (explosion 방지)
-    by_course = defaultdict(list)
-    for o in offerings:
-        if len(by_course[o.course_id]) < MAX_SECTIONS_PER_COURSE:
-            by_course[o.course_id].append(o)
-    offerings = [o for grp in by_course.values() for o in grp]
-
-    # STEP 4: prefs hard filter
+    # STEP 4: 금지 요일·오전·야간 조건을 통과한 분반만 과목별로 최대 5개 선택
     filtered = filter_offerings_by_prefs(offerings, prefs)
     if not filtered:
         return {'plans': [], 'note': Note.INSUFFICIENT_CANDIDATES}
 
+    by_course = defaultdict(list)
+    for offering in filtered:
+        sections = by_course[offering.course_id]
+        if len(sections) < MAX_SECTIONS_PER_COURSE:
+            sections.append(offering)
+    candidates = [offering for sections in by_course.values() for offering in sections]
+
     # STEP 5: DFS 조합 생성 (MAX_RAW_COMBOS로 누적 cap — generator 일찍 중단)
     max_credits = prefs.get('max_credits', 18)
     raw_combos = []
-    for combo in generate_combinations(filtered, max_credits=max_credits):
+    for combo in generate_combinations(candidates, max_credits=max_credits):
         raw_combos.append(combo)
         if len(raw_combos) >= MAX_RAW_COMBOS:
             break
