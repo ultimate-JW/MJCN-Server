@@ -582,6 +582,8 @@ class CompletionStatusAPITests(APITestCase):
         res = self.client.get(self.url)
         major_required = next(c for c in res.data['categories'] if c['category'] == '전공필수')
         self.assertEqual(major_required['completed'], 3)
+        self.assertEqual(res.data['total_completed'], 3)
+        self.assertEqual(res.data['total_remaining'], 127)
 
     def test_채플_2024학번은_4회_required(self):
         # graduation_requirements.md §2.1 — 1999학번 이후 채플 4회 의무
@@ -620,6 +622,19 @@ class CompletionStatusAPITests(APITestCase):
         free = next(c for c in res.data['categories'] if c['category'] == '자유선택')
         self.assertEqual(free['completed'], 3)   # 초과 3학점 자동 자유선택
         self.assertEqual(free['remaining'], 7)   # required 10 - 3
+        self.assertEqual(res.data['total_completed'], 45)
+        self.assertEqual(res.data['total_remaining'], 85)
+        self.assertEqual(res.data['feasibility']['remaining_credits'], 85)
+
+        CourseHistory.objects.create(
+            user=self.user, course_name='자유선택 과목', course_code='FREE001',
+            year=2024, semester=1, grade_received='A', category='자유선택', credits=2,
+        )
+        res = self.client.get(self.url)
+        free = next(c for c in res.data['categories'] if c['category'] == '자유선택')
+        self.assertEqual(free['completed'], 5)
+        self.assertEqual(res.data['total_completed'], 47)
+        self.assertEqual(res.data['total_remaining'], 83)
 
 
 class CompletionStatusBreakdownTests(APITestCase):
