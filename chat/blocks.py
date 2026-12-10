@@ -2,14 +2,15 @@
 import json
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, StringConstraints, ValidationError
 
 
 BLOCK_VERSION = 1
+CARD_TITLE = '주요 내용'
 BLOCK_PROMPT = """최종 답변은 JSON 객체로 반환하세요.
 markdown에는 사용자가 바로 읽을 답변 문단을 작성하세요.
-목록으로 정리할 내용이 있으면 card에 {"title":"주요 내용","sections":[{"bullets":["항목"]}]}를
-넣으세요. 섹션에 heading을 추가할 수 있습니다. 카드가 필요 없으면 card를 생략하세요.
+요약 항목이 있으면 card에 {"sections":[{"bullets":["항목"]}]}를
+넣으세요. 섹션에 heading을 추가할 수 있습니다. 요약 항목이 없으면 card를 생략하세요. 카드 제목은 서버가 붙입니다.
 검색 결과 예시의 제목과 목록은 card로 표현하고 markdown에 중복하지 마세요.
 markdown 안에는 굵게와 줄바꿈만 사용하세요. 출처 링크와 이동 액션은 서버가 추가합니다."""
 
@@ -17,13 +18,12 @@ NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 
 
 class Section(BaseModel):
-    heading: NonEmptyText | None = None
-    bullets: list[NonEmptyText] = Field(min_length=1)
+    heading: Annotated[str, StringConstraints(strip_whitespace=True)] | None = None
+    bullets: list[OnErrorOmit[NonEmptyText]] = Field(min_length=1)
 
 
 class Card(BaseModel):
-    title: NonEmptyText
-    sections: list[Section] = Field(min_length=1)
+    sections: list[OnErrorOmit[Section]] = Field(min_length=1)
 
 
 class Answer(BaseModel):
@@ -50,8 +50,8 @@ def build_reply(raw, refs):
     lines = [answer.markdown]
     blocks = [{'type': 'text', 'markdown': answer.markdown}]
     if answer.card:
-        blocks.append({'type': 'card', **answer.card.model_dump(exclude_none=True)})
-        lines.append(answer.card.title)
+        blocks.append({'type': 'card', 'title': CARD_TITLE, **answer.card.model_dump(exclude_none=True)})
+        lines.append(CARD_TITLE)
         for section in answer.card.sections:
             if section.heading:
                 lines.append(section.heading)

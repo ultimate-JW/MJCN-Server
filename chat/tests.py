@@ -1283,7 +1283,7 @@ class ChatMessageReferencedItemsTests(TestCase):
     @patch('chat.views.generate_assistant_reply')
     def test_read_blocks_round_trip(self, generate):
         generate.return_value = (
-            '{"markdown":"안내","card":{"title":"주요 내용","sections":[{"bullets":["접수 기간"]}]}}',
+            '{"markdown":"안내","card":{"sections":[{"bullets":[]},{"bullets":["","접수 기간"]}]}}',
             [{'type': 'notice', 'title': '공지', 'url': 'https://mju.ac.kr/a', 'id': 17}],
         )
         sent = self.client.post(messages_url(self.room.pk), {'content': '안내해줘'}, format='json')
@@ -1291,6 +1291,9 @@ class ChatMessageReferencedItemsTests(TestCase):
         msg = sent.data
         self.assertEqual(msg['schema_version'], 1)
         self.assertEqual([b['type'] for b in msg['blocks']], ['text', 'card', 'sources'])
+        self.assertEqual(msg['blocks'][1], {
+            'type': 'card', 'title': '주요 내용', 'sections': [{'bullets': ['접수 기간']}],
+        })
         self.assertIn('접수 기간', msg['content'])
         self.assertEqual(msg['blocks'][2]['items'][0]['action'],
                          {'type': 'navigate', 'screen': 'news_detail', 'id': 17})
@@ -1301,11 +1304,18 @@ class ChatMessageReferencedItemsTests(TestCase):
         self.assertIsNone(history[1]['schema_version'])
 
     @patch('chat.views.generate_assistant_reply', return_value=(
-        '{"markdown":"안내","card":{"sections":[]}}', [],
+        '{"markdown":"안내","card":{"sections":[]}}',
+        [{'type': 'notice', 'title': '공지', 'url': 'https://mju.ac.kr/a'}],
     ))
     def test_invalid_card_uses_readable_text(self, _generate):
         sent = self.client.post(messages_url(self.room.pk), {'content': '질문'}, format='json')
-        self.assertEqual(sent.data['blocks'], [{'type': 'text', 'markdown': '안내'}])
+        self.assertEqual(sent.data['blocks'], [
+            {'type': 'text', 'markdown': '안내'},
+            {'type': 'sources', 'items': [{
+                'tag': '교내', 'title': '공지',
+                'action': {'type': 'open_url', 'url': 'https://mju.ac.kr/a'},
+            }]},
+        ])
 
     @patch('chat.tools._search_notices', return_value={
         'count': 2,
