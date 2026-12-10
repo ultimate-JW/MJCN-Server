@@ -27,6 +27,11 @@ def classify_attachment(filename: str) -> str | None:
     return ATTACHMENT_EXTENSIONS.get(ext.lower())
 
 
+class ChatGenerationErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    message_id = serializers.IntegerField(help_text='답변 생성에 실패한 사용자 메시지 ID')
+
+
 class ChatMessageCreateSerializer(serializers.Serializer):
     """메시지 전송 요청 body (spec 6.5 POST /rooms/<id>/messages/).
 

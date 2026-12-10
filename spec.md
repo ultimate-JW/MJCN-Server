@@ -1017,6 +1017,8 @@ PendingSignup row는 `code_expires_at` 경과 후에도 자동 삭제되지 않�
 
 같은 방에서 답변 생성 중 들어온 메시지는 DB에 대기시킨다. 바로 완료되면 기존처럼 HTTP 201과 assistant 메시지를 반환한다. 대기 접수 시 HTTP 202와 user 메시지를 반환한다. 앱은 채팅방 상세를 다시 조회해 해당 메시지의 `queue_status`(queued / processing / answered / failed)와 `reply_id`를 확인한다. 기존 메시지에는 두 필드가 null일 수 있다.
 
+실패한 말풍선의 ‘다시 시도’ 버튼은 `POST /api/v1/chat/rooms/{room_id}/messages/{message_id}/retry/`를 본문 없이 호출한다. 전송이 503으로 끝나면 응답의 `message_id`를, 방을 다시 연 뒤에는 `queue_status=failed`인 사용자 메시지의 `id`를 사용한다. 서버는 저장된 메시지와 첨부를 재사용한다. 재시도는 접수 순서로 대기하며 앞선 턴의 추가 지시로 합쳐지지 않는다. 응답은 새 답변 201, 대기·처리 중인 사용자 메시지 202, 이미 완료된 답변 200이다. 입력창에서 같은 내용을 새로 보내면 독립된 사용자 메시지로 저장한다.
+
 현재 턴에 도구 호출 기회가 남으면 도구 실행 직후 그 시점까지 도착한 대기 메시지를 순서대로 모델에 전달한다. 이때 여러 질문이 같은 답변 ID를 공유한다. 최종 답변 생성 중이거나 도구 호출 한도에 도달한 후 들어온 메시지는 다음 턴에서 처리한다. 한 턴의 생성이 실패하면 그 턴에서 처리하던 질문은 failed가 되고 아직 읽지 않은 질문은 대기열에 남는다.
 
 웹 서버와 같은 DB·모델 설정으로 `python manage.py migrate`를 적용하고, **대기 메시지 워커** `python manage.py process_chat_queue`를 별도 프로세스로 상시 실행한다. `--once`는 현재 처리 가능한 대기열을 비우고 종료한다. 비정상 종료 후 15분간 처리 권한이 갱신되지 않은 턴은 워커가 다시 선점한다.
@@ -1934,6 +1936,7 @@ score = 콘텐츠 태그 토큰과 하나라도 겹치는 사용자 관심사의
 | DELETE | `/api/v1/chat/rooms/<id>/` | O | 채팅방 삭제 |
 | POST | `/api/v1/chat/rooms/<id>/messages/` | O | 메시지 전송 — 완료 시 201(답변), 대기 시 202(사용자 메시지). 상태 조회는 5.2.3 참고 |
 | POST | `/api/v1/chat/rooms/<id>/messages/` | O | 첨부파일 전송 (multipart) |
+| POST | `/api/v1/chat/rooms/<id>/messages/<message_id>/retry/` | O | 저장된 사용자 메시지의 답변 재시도 (본문 없음) |
 
 ### 6.6 수강/졸업 관리 (courses)
 

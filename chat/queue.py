@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.utils import timezone
@@ -43,6 +43,32 @@ def enqueue(user, room_id, content, attachments):
 
 
 @transaction.atomic
+def retry_message(user, room_id, message_id):
+    # 새 전송·워커와 동일하게 방을 먼저 잠근다. 중복 요청은 현재 상태만 돌려준다.
+    if not ChatRoom.objects.filter(pk=room_id, user=user).update(queue_token=F('queue_token')):
+        raise Http404
+    try:
+        message = ChatMessage.objects.select_related('reply').get(
+            pk=message_id, room_id=room_id, role=ChatMessage.ROLE_USER,
+        )
+    except ChatMessage.DoesNotExist:
+        raise Http404
+    if message.queue_status != State.FAILED:
+        return message, None
+
+    message.queue_status = State.QUEUED
+    message.retry_requested_at = timezone.now()
+    message.save(update_fields=['queue_status', 'retry_requested_at'])
+    return message, claim_turn(room_id, expected_id=message.pk)
+
+
+def _queued_messages(room_id):
+    return ChatMessage.objects.filter(room_id=room_id, queue_status=State.QUEUED).order_by(
+        Coalesce('retry_requested_at', 'created_at'), 'pk',
+    )
+
+
+@transaction.atomic
 def claim_turn(room_id, expected_id=None):
     """FIFO 맨 앞 메시지를 선점한다. POST는 자기 메시지만 동기로 처리한다."""
     now = timezone.now()
@@ -54,7 +80,7 @@ def claim_turn(room_id, expected_id=None):
 
     messages = ChatMessage.objects.filter(room_id=room_id)
     messages.filter(queue_status=State.PROCESSING).update(queue_status=State.QUEUED)
-    first = messages.filter(queue_status=State.QUEUED).order_by('pk').first()
+    first = _queued_messages(room_id).first()
     if first is None or (expected_id is not None and first.pk != expected_id):
         ChatRoom.objects.filter(pk=room_id).update(queue_token=None, queue_lease_until=None)
         return None
@@ -71,9 +97,13 @@ def _update_owned_room(room_id, token, **fields):
 @transaction.atomic
 def _take_followups(room_id, token):
     _update_owned_room(room_id, token, queue_lease_until=timezone.now() + LEASE)
-    queued = ChatMessage.objects.filter(room_id=room_id, queue_status=State.QUEUED)
-    messages = list(queued.order_by('pk'))
-    queued.update(queue_status=State.PROCESSING)
+    messages = []
+    for message in _queued_messages(room_id):
+        # 과거 말풍선의 재시도는 독립된 턴이다. 그 뒤의 질문도 FIFO 순서를 지킨다.
+        if message.retry_requested_at is not None:
+            break
+        messages.append(message)
+    ChatMessage.objects.filter(pk__in=[m.pk for m in messages]).update(queue_status=State.PROCESSING)
     return messages
 
 
@@ -90,15 +120,13 @@ def process_turn(user, first, token):
     room_id = first.room_id
     messages = ChatMessage.objects.filter(room_id=room_id)
     try:
-        metadata = {}
-        if not messages.filter(pk__lt=first.pk).exists():
+        if not messages.filter(pk__lt=first.pk).exists() and not first.room.title:
             try:
                 title, category = classify_and_title(first.content)
-                metadata['category'] = category
-                if title:
-                    metadata['title'] = title
             except AIClientError:
-                metadata['category'] = '기타'
+                pass  # 기본 분류로 답변 생성을 계속한다.
+            else:
+                _update_owned_room(room_id, token, title=title, category=category)
 
         raw, refs = generate_assistant_reply(
             user, _turn_history(first),
@@ -108,7 +136,7 @@ def process_turn(user, first, token):
         with transaction.atomic():
             _update_owned_room(
                 room_id, token, queue_token=None, queue_lease_until=None,
-                last_message_preview=text[:200], updated_at=timezone.now(), **metadata,
+                last_message_preview=text[:200], updated_at=timezone.now(),
             )
             reply = ChatMessage.objects.create(
                 room_id=room_id, role=ChatMessage.ROLE_ASSISTANT, content=text,

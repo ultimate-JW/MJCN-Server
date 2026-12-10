@@ -14,12 +14,13 @@ from notices.ai.client import AIClientError
 
 from .models import ChatMessage, ChatRoom
 from .serializers import (
+    ChatGenerationErrorSerializer,
     ChatMessageCreateSerializer,
     ChatMessageSerializer,
     ChatRoomDetailSerializer,
     ChatRoomListSerializer,
 )
-from .queue import enqueue, process_turn
+from .queue import enqueue, process_turn, retry_message
 
 
 _id_path_param = OpenApiParameter(
@@ -90,7 +91,7 @@ class ChatRoomViewSet(
             202: ChatMessageSerializer,
             400: None,
             404: None,
-            503: None,
+            503: ChatGenerationErrorSerializer,
         },
         description=(
             '메시지 전송 + AI 응답 (spec 5.2.3 / 5.2.4). JSON 또는 multipart/form-data 모두 지원. '
@@ -115,14 +116,34 @@ class ChatRoomViewSet(
         attachments = serializer.validated_data.get('attachments', [])
 
         message, turn = enqueue(request.user, pk, content, attachments)
+        return self._turn_response(message, turn)
+
+    @extend_schema(
+        parameters=[_id_path_param, OpenApiParameter('message_id', OpenApiTypes.INT, OpenApiParameter.PATH)],
+        request=None,
+        responses={200: ChatMessageSerializer, 201: ChatMessageSerializer, 202: ChatMessageSerializer,
+                   404: None, 409: None, 503: ChatGenerationErrorSerializer},
+        description='실패한 사용자 메시지와 기존 첨부를 그대로 재사용한다. 요청 본문은 필요 없다. '
+                    '새 답변은 201, 이미 완료된 답변은 200, 대기·처리 중인 사용자 메시지는 202로 반환한다.',
+    )
+    @action(detail=True, methods=['post'], url_path=r'messages/(?P<message_id>[0-9]+)/retry')
+    def retry(self, request, pk=None, message_id=None):
+        message, turn = retry_message(request.user, pk, message_id)
+        if message.queue_status == ChatMessage.State.ANSWERED and message.reply_id:
+            return Response(ChatMessageSerializer(message.reply).data, status=status.HTTP_200_OK)
+        if message.queue_status not in [ChatMessage.State.QUEUED, ChatMessage.State.PROCESSING]:
+            return Response({'detail': '재시도할 수 없는 메시지입니다.'}, status=status.HTTP_409_CONFLICT)
+        return self._turn_response(message, turn)
+
+    def _turn_response(self, message, turn):
         if turn is None:
             return Response(ChatMessageSerializer(message).data, status=status.HTTP_202_ACCEPTED)
 
         try:
-            assistant_msg = process_turn(request.user, *turn)
+            assistant_msg = process_turn(self.request.user, *turn)
         except AIClientError:
             return Response(
-                {'detail': 'AI 응답 생성에 실패했습니다. 잠시 후 다시 시도해주세요.'},
+                {'detail': 'AI 응답 생성에 실패했습니다. 잠시 후 다시 시도해주세요.', 'message_id': message.pk},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         return Response(ChatMessageSerializer(assistant_msg).data, status=status.HTTP_201_CREATED)

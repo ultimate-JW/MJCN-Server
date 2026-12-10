@@ -77,6 +77,7 @@ class ChatMessage(models.Model):
 
     # 기존 메시지와 assistant 답변에는 대기열 상태가 없다.
     queue_status = models.CharField(max_length=10, choices=State, null=True, db_index=True)
+    retry_requested_at = models.DateTimeField(null=True, editable=False)
     reply = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, related_name='+')
     schema_version = models.PositiveSmallIntegerField(null=True, blank=True)
     blocks = models.JSONField(default=list, blank=True)
