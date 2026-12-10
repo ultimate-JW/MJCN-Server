@@ -1,6 +1,7 @@
 import hashlib
 
 from django.db import models
+from django.utils import timezone
 
 
 def compute_content_hash(content: str) -> str:
@@ -124,6 +125,23 @@ class NoticeAIResult(models.Model):
             models.Index(fields=['status']),
             models.Index(fields=['-updated_at']),
         ]
+
+    @classmethod
+    def queue_changed_content(cls, notice, *, input_changed):
+        """본문 저장 트랜잭션 안에서 호출한다. 이미 완료된 태깅과 분류는 보존한다."""
+        digest = compute_content_hash(notice.effective_content)
+        stale = cls.objects.filter(notice=notice).exclude(content_hash=digest)
+        if not input_changed:
+            # 해시가 없는 기존 성공 결과는 이번 수집에서 원본이 실제 바뀔 때 갱신한다.
+            stale = stale.exclude(content_hash='')
+        stale.update(
+            status='pending', content_hash=digest, summary='', cards=[], error_message='',
+            last_stage=('extract_tags' if notice.tags else models.Case(
+                models.When(status='success', then=models.Value('extract_tags')),
+                default=models.F('last_stage'),
+            )),
+            updated_at=timezone.now(),
+        )
 
     def __str__(self):
         return f"AI[{self.status}] {self.notice_id}"

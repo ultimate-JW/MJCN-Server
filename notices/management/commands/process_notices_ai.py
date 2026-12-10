@@ -3,7 +3,7 @@
 매일 06:30 KST 운영 cron에서 크롤링(06:00) 직후 실행.
 
 기본 동작: status가 'success'가 아닌 Notice를 모두 처리.
-본문 변경(content_hash 불일치) 감지는 process_notice 내부에서 처리.
+재수집·이미지 추출 단계에서 본문 변경을 감지해 pending으로 등록.
 
 사용 예:
     python manage.py process_notices_ai

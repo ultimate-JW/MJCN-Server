@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from notices.models import Notice, NoticeAIResult, compute_content_hash
 
@@ -39,17 +41,10 @@ class ProcessResult:
         return self.success + self.failed + self.skipped
 
 
-def process_notice(
-    notice: Notice, *, force: bool = False,
-) -> tuple[NoticeAIResult, str]:
-    """단일 Notice 처리.
-
-    - force=True: 기존 success 결과 무시하고 처음부터 재처리
-    - 부분 성공 시 last_stage 이후만 이어서 처리
-
-    반환:
-      (result, action) — action은 'processed' / 'skipped' / 'failed'
-    """
+@transaction.atomic
+def _prepare_notice(notice: Notice, force: bool):
+    # 목록을 읽은 뒤 크롤러가 원본을 수정했을 수 있다.
+    notice.refresh_from_db(from_queryset=Notice.objects.select_for_update())
     result, _ = NoticeAIResult.objects.get_or_create(notice=notice)
 
     # AI 입력은 extracted_content 우선 (spec 9.1.5 VLM 전처리 결과).
@@ -84,7 +79,8 @@ def process_notice(
         result.notice_type = ''
         result.summary = ''
         result.cards = []
-        result.last_stage = ''
+        if force or result.last_stage != 'extract_tags':
+            result.last_stage = ''
 
     result.status = 'processing'
     result.error_message = ''
@@ -95,52 +91,84 @@ def process_notice(
         'notice_type', 'summary', 'cards', 'last_stage', 'updated_at',
     ])
 
+    return result, 'processing'
+
+
+class _Superseded(Exception):
+    """재수집 또는 다른 작업자가 이 처리 시도의 체크포인트를 교체했다."""
+
+
+def _checkpoint(result, **fields):
+    now = timezone.now()
+    updated = NoticeAIResult.objects.filter(
+        pk=result.pk, updated_at=result.updated_at, content_hash=result.content_hash,
+    ).update(**fields, updated_at=now)
+    if not updated:
+        raise _Superseded
+    result.updated_at = now
+    for key, value in fields.items():
+        setattr(result, key, value)
+
+
+def process_notice(notice: Notice, *, force: bool = False) -> tuple[NoticeAIResult, str]:
+    result, action = _prepare_notice(notice, force)
+    if action == 'skipped':
+        return result, action
+    try:
+        return _run_stages(notice, result)
+    except _Superseded:
+        result.refresh_from_db()
+        return result, 'skipped'
+
+
+def _run_stages(notice, result):
+    effective_content = notice.effective_content
+    # 완료된 태깅은 빈 배열도 유효하다. 본문 재처리·재시도 중에도 완료 표시를 유지한다.
+    tags_complete = result.last_stage == 'extract_tags'
+
+    def save_stage(stage, **fields):
+        if not tags_complete:
+            fields['last_stage'] = stage
+        _checkpoint(result, **fields)
+
     try:
         # Stage 1: 요약 (이미 결과 있으면 skip)
         if not result.summary:
-            result.summary = pipeline.summarize(effective_content)
-            result.last_stage = 'summarize'
-            result.save(update_fields=['summary', 'last_stage', 'updated_at'])
+            save_stage('summarize', summary=pipeline.summarize(effective_content))
 
         # Stage 2: 분류
         if not result.notice_type:
-            result.notice_type = pipeline.classify(effective_content)
-            result.last_stage = 'classify'
-            result.save(update_fields=['notice_type', 'last_stage', 'updated_at'])
+            save_stage('classify', notice_type=pipeline.classify(effective_content))
 
         # Stage 3: 카드 구조화
         if not result.cards:
-            result.cards = pipeline.build_cards(effective_content, result.notice_type)
-            result.last_stage = 'build_cards'
-            result.save(update_fields=['cards', 'last_stage', 'updated_at'])
+            save_stage('build_cards', cards=pipeline.build_cards(effective_content, result.notice_type))
 
         # Stage 4: 키워드 추출 → Notice.tags 저장 (spec 9.1.6)
         # graceful 처리 — 실패해도 NoticeAIResult.status는 success 유지하고
         # Notice.tags는 빈 채로 둠. last_stage='extract_tags' 마킹은 성공 시에만.
-        if result.last_stage != 'extract_tags':
+        if not tags_complete:
             try:
-                notice.tags = pipeline.extract_tags(effective_content)
-                notice.save(update_fields=['tags'])
-                result.last_stage = 'extract_tags'
+                tags = pipeline.extract_tags(effective_content)
+                with transaction.atomic():
+                    Notice.objects.select_for_update().get(pk=notice.pk)
+                    _checkpoint(result, last_stage='extract_tags')
+                    notice.tags = tags
+                    notice.save(update_fields=['tags'])
             except (AIClientError, ValueError) as e:
                 logger.warning(
                     '[AI:%s] Stage 4(키워드 추출) 실패 (graceful — tags 빈 채로 유지): %s',
                     notice.id, e,
                 )
 
-        result.status = 'success'
-        result.save(update_fields=['last_stage', 'status', 'updated_at'])
+        _checkpoint(result, status='success')
         logger.info('[AI:%s] 처리 성공 (last_stage=%s)',
                     notice.id, result.last_stage)
         return result, 'processed'
 
     except (AIClientError, ValueError) as e:
-        result.status = 'failed'
-        result.error_message = str(e)[:1000]
-        result.retry_count += 1
-        result.save(update_fields=[
-            'status', 'error_message', 'retry_count', 'updated_at',
-        ])
+        _checkpoint(result, status='failed', error_message=str(e)[:1000],
+                    retry_count=result.retry_count + 1)
         logger.warning(
             '[AI:%s] 처리 실패 (last_stage=%s, err=%s)',
             notice.id, result.last_stage, e,
@@ -180,8 +208,7 @@ def get_pending_notices(
     기본 동작:
       - status가 success가 아닌 결과를 가진 Notice
       - AI 결과가 없는 Notice (ai_result OneToOne reverse가 없음)
-      - 본문이 변경된 Notice (content_hash 불일치)는 캐시되지 않은 채 처리에서 검출됨
-        → process_notice가 자체 판단하므로 여기서는 단순 필터만
+      - 재수집·이미지 추출로 본문이 바뀌면 저장 시 pending으로 전환된다.
     """
     qs = Notice.objects.all()
 
@@ -198,7 +225,6 @@ def get_pending_notices(
         #  (a) ai_result가 아예 없음
         #  (b) status가 success/empty_content가 아님
         #  (c) status='success'이지만 last_stage != 'extract_tags' — Stage 4(spec 9.1.6) 미완
-        # content 변경 감지는 process_notice 안에서 hash 비교로 처리.
         qs = qs.filter(
             Q(ai_result__isnull=True)
             | ~Q(ai_result__status__in=['success', 'empty_content'])

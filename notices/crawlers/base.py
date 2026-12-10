@@ -10,7 +10,7 @@ import requests
 from bs4 import BeautifulSoup
 from django.db import IntegrityError, transaction
 
-from notices.models import Notice
+from notices.models import Notice, NoticeAIResult
 
 logger = logging.getLogger(__name__)
 
@@ -199,25 +199,31 @@ class BaseNoticeCrawler:
 
     @transaction.atomic
     def _upsert(self, notice: CrawledNotice) -> tuple[Notice, bool]:
-        """(source, url) 기준 upsert.
-
-        주의: extracted_content는 VLM 전처리(spec 9.1.6)에서만 갱신되므로
-        크롤링 단계에서는 건드리지 않는다 (덮어쓰면 추출 결과 유실).
-        """
-        defaults = {
+        """원본 필드만 갱신하고 기존 AI 태그는 보존한다."""
+        fields = {
             'title': notice.title,
             'department': notice.department,
             'content': notice.content,
             'published_at': notice.published_at,
             'end_date': notice.end_date,
-            'tags': list(notice.tags),
             'image_urls': list(notice.image_urls),
         }
-        return Notice.objects.update_or_create(
-            source=notice.source,
-            url=notice.url,
-            defaults=defaults,
+        obj, created = Notice.objects.select_for_update().get_or_create(
+            source=notice.source, url=notice.url,
+            defaults={**fields, 'tags': list(notice.tags)},
         )
+        if created:
+            return obj, True
+
+        changed = {key: value for key, value in fields.items() if getattr(obj, key) != value}
+        if 'content' in changed and obj.extracted_content:
+            changed['extracted_content'] = ''
+        for key, value in changed.items():
+            setattr(obj, key, value)
+        if changed:
+            obj.save(update_fields=list(changed))
+        NoticeAIResult.queue_changed_content(obj, input_changed='content' in changed)
+        return obj, False
 
     # --- 엔트리포인트 ---
 

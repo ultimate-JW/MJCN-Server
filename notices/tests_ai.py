@@ -7,7 +7,10 @@ from django.utils import timezone
 
 from notices.ai import pipeline, processor
 from notices.ai.client import AIClientError, AIResponseParseError
+from notices.crawlers.base import CrawledNotice
+from notices.crawlers.mju_board import MjuAcademicNoticeCrawler
 from notices.models import Notice, NoticeAIResult
+from notices.serializers import NoticeDetailSerializer
 
 
 # 30자 이상 (MIN_EFFECTIVE_CONTENT_LENGTH 통과용)
@@ -241,6 +244,84 @@ class ProcessNoticeFlowTests(TestCase):
 
         self.assertEqual(action, 'processed')
         self.assertEqual(result.summary, '요약2')
+
+
+class RecrawlRefreshTests(TestCase):
+    def setUp(self):
+        self.notice = make_notice()
+        self.notice.tags = ['장학금']
+        self.notice.save(update_fields=['tags'])
+        self.result = NoticeAIResult.objects.create(
+            notice=self.notice, status='success', last_stage='extract_tags',
+            content_hash=processor.compute_content_hash(self.notice.content),
+            notice_type='정보형', summary='마감 10일', cards=[{'title': '마감', 'items': ['10일']}],
+        )
+        self.crawler = MjuAcademicNoticeCrawler()
+
+    def recrawl(self, content):
+        source = CrawledNotice(
+            source=self.notice.source, url=self.notice.url, title=self.notice.title,
+            published_at=self.notice.published_at, content=content,
+        )
+        self.assertEqual(self.crawler.save([source]).updated, 1)
+        self.notice.refresh_from_db()
+
+    def test_동일_본문은_태그와_AI결과_보존(self):
+        self.recrawl(self.notice.content)
+        self.assertEqual(self.notice.tags, ['장학금'])
+        self.assertFalse(processor.get_pending_notices().exists())
+        self.assertEqual(self.notice.ai_result.summary, '마감 10일')
+
+    def test_변경된_본문은_기존_태그를_유지하고_실패한_단계만_재시도(self):
+        self.notice.extracted_content = '예전 이미지 추출 결과'
+        self.notice.save(update_fields=['extracted_content'])
+        revised = DEFAULT_TEST_CONTENT + ' 마감일은 17일입니다.'
+        self.recrawl(revised)
+        self.assertEqual(self.notice.effective_content, revised)
+        detail = NoticeDetailSerializer(self.notice).data
+        self.assertEqual(detail['ai_result']['status'], 'pending')
+        self.assertEqual(detail['ai_result']['cards'], [])
+        self.assertEqual(detail['ai_result']['summary'], '')
+
+        cards = [{'title': '마감', 'items': ['17일']}]
+        with patch.object(pipeline, 'summarize', return_value='마감 17일') as summarize, \
+             patch.object(pipeline, 'classify') as classify, \
+             patch.object(pipeline, 'extract_tags') as extract_tags, \
+             patch.object(pipeline, 'build_cards', side_effect=[AIClientError('retry'), cards]) as build:
+            self.assertEqual(processor.process_notices(processor.get_pending_notices()).failed, 1)
+            self.notice.refresh_from_db()
+            self.assertEqual(NoticeDetailSerializer(self.notice).data['ai_result']['summary'], '')
+            self.assertEqual(processor.process_notices(processor.get_pending_notices()).success, 1)
+            summarize.assert_called_once_with(revised)
+            self.assertEqual(build.call_count, 2)
+            classify.assert_not_called()
+            extract_tags.assert_not_called()
+
+        self.notice.refresh_from_db()
+        self.assertEqual(self.notice.tags, ['장학금'])
+        self.assertEqual(self.notice.ai_result.summary, '마감 17일')
+        self.assertEqual(self.notice.ai_result.cards, cards)
+        self.assertFalse(processor.get_pending_notices().exists())
+
+    def test_빈_태그도_보존하고_처리중_새_본문이_오면_오래된_결과를_폐기(self):
+        self.notice.tags = []
+        self.notice.save(update_fields=['tags'])
+        self.recrawl(DEFAULT_TEST_CONTENT + ' 변경 1')
+
+        def newer_revision(_):
+            self.recrawl(DEFAULT_TEST_CONTENT + ' 변경 2')
+            return '오래된 결과'
+
+        with patch.object(pipeline, 'summarize', side_effect=newer_revision):
+            self.assertEqual(processor.process_notices(processor.get_pending_notices()).skipped, 1)
+        self.result.refresh_from_db()
+        self.assertEqual(self.result.status, 'pending')
+        self.assertEqual(self.result.summary, '')
+        with patch.object(pipeline, 'summarize', return_value='최신 요약'), \
+             patch.object(pipeline, 'build_cards', return_value=[{'title': 'T', 'items': ['x']}]), \
+             patch.object(pipeline, 'extract_tags') as extract:
+            self.assertEqual(processor.process_notices(processor.get_pending_notices()).success, 1)
+            extract.assert_not_called()
 
 
 class ProcessNoticeStage4Tests(TestCase):

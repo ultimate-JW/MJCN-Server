@@ -15,9 +15,10 @@ from typing import Iterable
 
 import requests
 from django.conf import settings
+from django.db import transaction
 from openai import RateLimitError
 
-from notices.models import Notice
+from notices.models import Notice, NoticeAIResult
 
 from .client import AIClientError, AIRateLimitError, get_client
 from .prompts import VLM_EXTRACT_SYSTEM
@@ -129,8 +130,16 @@ def process_notice_image(notice: Notice, *, force: bool = False) -> str:
         logger.warning('[VLM:%s] 추출 실패: %s', notice.id, e)
         return 'failed'
 
-    notice.extracted_content = extracted
-    notice.save(update_fields=['extracted_content'])
+    with transaction.atomic():
+        updated = Notice.objects.filter(
+            pk=notice.pk, content=notice.content, image_urls=notice.image_urls,
+            extracted_content=notice.extracted_content,
+        ).update(extracted_content=extracted)
+        if not updated:
+            return 'skipped'
+        input_changed = notice.effective_content != extracted
+        notice.extracted_content = extracted
+        NoticeAIResult.queue_changed_content(notice, input_changed=input_changed)
     logger.info(
         '[VLM:%s] 추출 성공 (%d장 → %d자)',
         notice.id, len(notice.image_urls), len(extracted),
