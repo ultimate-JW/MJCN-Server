@@ -265,6 +265,9 @@ def build_completion_status(user):
         admission_year=user.admission_year,
     )
 
+    # 자유선택 초과 인정분은 이미 과목 학점에 포함되어 있다.
+    total_completed = sum(completed_by_category.values())
+
     # 자유선택 overflow 자동 합산 (graduation_requirements.md §6) — 다른 카테고리 required 초과분이 자유선택 채움.
     # 예) 전공 70 required인데 71학점 들으면 초과 1학점이 자유선택으로 자동 인정.
     overflow = 0
@@ -275,8 +278,6 @@ def build_completion_status(user):
             overflow += cat_done - cat_required
     completed_by_category['자유선택'] = completed_by_category.get('자유선택', 0) + overflow
 
-    total_required = 0
-    total_completed = 0
     categories = []
 
     # 학칙 7분류 순회 (#47 Phase 3). 핵심교양은 GR이 4영역으로 분해돼 있어 sum 필요.
@@ -285,8 +286,6 @@ def build_completion_status(user):
         required = sum(r.required_credits for r in cat_reqs)
         completed = completed_by_category.get(cat, 0)
         remaining = max(0, required - completed)
-        total_required += required
-        total_completed += completed
 
         # 영역 분해 (공통교양 / 핵심교양) — GR core_area row를 1:1 펼침 (#68)
         areas = None
