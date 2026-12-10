@@ -3,6 +3,7 @@ import os
 from rest_framework import serializers
 
 from .models import ChatAttachment, ChatMessage, ChatRoom
+from .schemas import ChatBlocksField, ChatReferencesField
 
 
 # spec 5.2.4 — 첨부파일 허용 확장자·크기 제한
@@ -61,6 +62,13 @@ class ChatAttachmentSerializer(serializers.ModelSerializer):
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
+    schema_version = serializers.IntegerField(
+        read_only=True, allow_null=True, help_text='새 assistant 메시지는 1, 사용자·기존 메시지는 null.',
+    )
+    blocks = ChatBlocksField(
+        read_only=True, help_text='표시 순서대로 반환. 요약 항목이 없으면 카드를 생략하며, 확인된 출처는 포함한다. 사용자·기존 메시지는 빈 배열.',
+    )
+    referenced_items = ChatReferencesField(read_only=True)
     attachments = ChatAttachmentSerializer(many=True, read_only=True)
 
     class Meta:
