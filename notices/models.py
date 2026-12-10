@@ -1,4 +1,10 @@
+import hashlib
+
 from django.db import models
+
+
+def compute_content_hash(content: str) -> str:
+    return hashlib.sha256((content or '').encode('utf-8')).hexdigest()
 
 
 class Notice(models.Model):

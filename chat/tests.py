@@ -1280,10 +1280,37 @@ class ChatMessageReferencedItemsTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
+    @patch('chat.views.generate_assistant_reply')
+    def test_read_blocks_round_trip(self, generate):
+        generate.return_value = (
+            '{"markdown":"안내","card":{"title":"주요 내용","sections":[{"bullets":["접수 기간"]}]}}',
+            [{'type': 'notice', 'title': '공지', 'url': 'https://mju.ac.kr/a', 'id': 17}],
+        )
+        sent = self.client.post(messages_url(self.room.pk), {'content': '안내해줘'}, format='json')
+        self.assertEqual(sent.status_code, 201)
+        msg = sent.data
+        self.assertEqual(msg['schema_version'], 1)
+        self.assertEqual([b['type'] for b in msg['blocks']], ['text', 'card', 'sources'])
+        self.assertIn('접수 기간', msg['content'])
+        self.assertEqual(msg['blocks'][2]['items'][0]['action'],
+                         {'type': 'navigate', 'screen': 'news_detail', 'id': 17})
+        self.assertNotIn('id', msg['referenced_items'][0])
+        history = self.client.get(f'{ROOMS_URL}{self.room.pk}/').data['messages']
+        self.assertEqual(history[-1], msg)
+        self.assertEqual(history[1]['blocks'], [])
+        self.assertIsNone(history[1]['schema_version'])
+
+    @patch('chat.views.generate_assistant_reply', return_value=(
+        '{"markdown":"안내","card":{"sections":[]}}', [],
+    ))
+    def test_invalid_card_uses_readable_text(self, _generate):
+        sent = self.client.post(messages_url(self.room.pk), {'content': '질문'}, format='json')
+        self.assertEqual(sent.data['blocks'], [{'type': 'text', 'markdown': '안내'}])
+
     @patch('chat.tools._search_notices', return_value={
         'count': 2,
         'results': [
-            {'title': '국가장학금', 'url': 'https://mju.ac.kr/a'},
+            {'id': 17, 'title': '국가장학금', 'url': 'https://mju.ac.kr/a'},
             {'title': '근로장학금', 'url': 'https://mju.ac.kr/b'},
         ],
     })
@@ -1306,6 +1333,11 @@ class ChatMessageReferencedItemsTests(TestCase):
         self.assertEqual(res.data['referenced_items'], [
             {'type': 'notice', 'title': '국가장학금', 'url': 'https://mju.ac.kr/a'},
             {'type': 'notice', 'title': '근로장학금', 'url': 'https://mju.ac.kr/b'},
+        ])
+        actions = [item['action'] for item in res.data['blocks'][-1]['items']]
+        self.assertEqual(actions, [
+            {'type': 'navigate', 'screen': 'news_detail', 'id': 17},
+            {'type': 'open_url', 'url': 'https://mju.ac.kr/b'},
         ])
         # DB에도 동일하게 저장
         assistant_msg = ChatMessage.objects.filter(

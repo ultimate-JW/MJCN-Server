@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from .crawlers.base import _DEPT_PREFIX_RE
-from .models import Notice, NoticeAIResult
+from .models import Notice, NoticeAIResult, compute_content_hash
 
 
 class NoticeAIResultSerializer(serializers.ModelSerializer):
@@ -10,6 +10,14 @@ class NoticeAIResultSerializer(serializers.ModelSerializer):
     class Meta:
         model = NoticeAIResult
         fields = ['notice_type', 'summary', 'cards', 'status']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.content_hash and instance.content_hash != compute_content_hash(instance.notice.effective_content):
+            data['status'] = 'pending'
+        if data['status'] != 'success':
+            data.update(summary='', cards=[], notice_type='')
+        return data
 
 
 class _NoticeBaseSerializerMixin:

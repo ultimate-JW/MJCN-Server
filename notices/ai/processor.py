@@ -7,7 +7,6 @@ Notice 1건을 받아 3단계 파이프라인을 순차 실행한다.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
 from typing import Iterable
@@ -15,7 +14,7 @@ from typing import Iterable
 from django.conf import settings
 from django.db.models import Q
 
-from notices.models import Notice, NoticeAIResult
+from notices.models import Notice, NoticeAIResult, compute_content_hash
 
 from . import pipeline
 from .client import AIClientError
@@ -26,14 +25,6 @@ logger = logging.getLogger(__name__)
 # → 'empty_content' 상태로 마킹하고 LLM 호출 건너뜀.
 # (VLM 전처리도 image_urls가 있어야 가능하므로 그쪽도 적용 안 됨)
 MIN_EFFECTIVE_CONTENT_LENGTH = 30
-
-
-def compute_content_hash(content: str) -> str:
-    """파이프라인 입력 본문의 sha256 — 재처리 트리거 비교 키.
-
-    Notice.effective_content (extracted_content 우선, 없으면 content) 기준.
-    """
-    return hashlib.sha256((content or '').encode('utf-8')).hexdigest()
 
 
 @dataclass

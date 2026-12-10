@@ -66,6 +66,8 @@ class ChatMessage(models.Model):
     )
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, verbose_name='역할')
     content = models.TextField(verbose_name='메시지 내용')
+    schema_version = models.PositiveSmallIntegerField(null=True, blank=True)
+    blocks = models.JSONField(default=list, blank=True)
     referenced_items = models.JSONField(
         default=list,
         blank=True,

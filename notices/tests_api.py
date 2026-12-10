@@ -156,6 +156,20 @@ class NoticeDetailAPITests(TestCase):
         self.assertEqual(len(ai['cards']), 2)
         self.assertEqual(ai['cards'][0]['title'], '🚨 지금 해야 할 행동')
 
+    def test_changed_content_hides_previous_summary_and_cards(self):
+        from notices.models import compute_content_hash
+
+        NoticeAIResult.objects.filter(notice=self.notice).update(
+            content_hash=compute_content_hash(self.notice.content),
+        )
+        self.notice.content = '마감일이 변경된 본문'
+        self.notice.save(update_fields=['content'])
+        data = self.client.get(f'/api/v1/notices/{self.notice.pk}/').data
+        self.assertEqual(data['content'], self.notice.content)
+        self.assertEqual(data['ai_result']['status'], 'pending')
+        self.assertEqual(data['ai_result']['summary'], '')
+        self.assertEqual(data['ai_result']['cards'], [])
+
     def test_존재하지_않는_id는_404(self):
         res = self.client.get('/api/v1/notices/99999/')
         self.assertEqual(res.status_code, 404)
