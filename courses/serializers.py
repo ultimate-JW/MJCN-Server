@@ -118,7 +118,9 @@ class RequiredCourseStatusSerializer(serializers.Serializer):
 
 class CategoryCreditsSerializer(serializers.Serializer):
     category = serializers.CharField()
-    completed = serializers.IntegerField()
+    completed = serializers.IntegerField(
+        help_text='분류별 인정학점. 자유선택에는 직접 이수한 학점과 다른 분류의 요건을 초과한 학점이 포함됩니다.',
+    )
     required = serializers.IntegerField()
     remaining = serializers.IntegerField()
     # 카테고리별 세부 분해 (#68). 카테고리별 적용 영역/과목이 없으면 None.
@@ -147,7 +149,7 @@ class GraduationFeasibilitySerializer(serializers.Serializer):
     remaining_semesters = serializers.IntegerField(allow_null=True)
     per_semester_cap = serializers.IntegerField()
     max_attainable_credits = serializers.IntegerField(allow_null=True)
-    remaining_credits = serializers.IntegerField()
+    remaining_credits = serializers.IntegerField(help_text='졸업 가능 판정에 사용하는 잔여학점으로, total_remaining과 같습니다.')
     on_track = serializers.BooleanField(allow_null=True)
     blockers = GraduationBlockerSerializer(many=True)
 
@@ -155,9 +157,11 @@ class GraduationFeasibilitySerializer(serializers.Serializer):
 class CompletionStatusSerializer(serializers.Serializer):
     categories = CategoryCreditsSerializer(many=True)
     chapel = ChapelStatusSerializer()
-    total_completed = serializers.IntegerField()
-    total_required = serializers.IntegerField()
-    total_remaining = serializers.IntegerField()
+    total_completed = serializers.IntegerField(
+        help_text='이수 이력과 학수번호로 매칭된 현재 수강 과목의 학점 합계. 자유선택으로 인정된 초과학점은 한 번만 셉니다.',
+    )
+    total_required = serializers.IntegerField(help_text='소속 전공과 입학연도에 따른 졸업 총 필요학점.')
+    total_remaining = serializers.IntegerField(help_text='졸업까지 남은 총학점. max(0, total_required - total_completed)로 계산합니다.')
     # 졸업 가능 판정 (#5) — 남은 학점만으로 못 답하던 "졸업 가능?" 결합 판정.
     feasibility = GraduationFeasibilitySerializer()
 
