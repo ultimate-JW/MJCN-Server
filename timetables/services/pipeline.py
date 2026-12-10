@@ -97,7 +97,8 @@ def recommend_timetables(user, year: int, semester: int, payload: dict) -> dict:
         sections = by_course[offering.course_id]
         if len(sections) < MAX_SECTIONS_PER_COURSE:
             sections.append(offering)
-    candidates = [offering for sections in by_course.values() for offering in sections]
+    # 분반 조회 결과를 과목 추천 순위(점수, 동점 시 분류 우선순위·과목코드)로 다시 묶는다.
+    candidates = [offering for course in courses for offering in by_course[course.id]]
 
     # STEP 5: DFS 조합 생성 (MAX_RAW_COMBOS로 누적 cap — generator 일찍 중단)
     max_credits = prefs.get('max_credits', 18)
