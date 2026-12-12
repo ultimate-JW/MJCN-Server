@@ -428,7 +428,7 @@ class DashboardGraduationProgressTests(APITestCase):
         # 4-2 봄 → 추정 (현재년, 8) → 폴백 8/20 → 진척도 거의 100 근처
         user = _make_user(
             email='c@x.com',
-            admission_year=2022, grade=4, semester=2,
+            admission_year=2022, grade=4, semester=3,
             graduation_year=None, graduation_month=None,
         )
         pct = self._progress(user)

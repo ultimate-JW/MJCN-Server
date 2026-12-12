@@ -5,12 +5,14 @@
 - build_user_context: 사용자 프로필을 system prompt 앞에 붙일 한 줄 prefix로 포맷
 """
 
+from accounts.semesters import ProfileSemester
+
 from .categories import (
     CATEGORY_GUIDE_LINES as _CATEGORY_GUIDE_LINES,
     CHAT_CATEGORY_GUIDE as _CHAT_CATEGORY_GUIDE,
 )
 
-_SEMESTER_LABEL = {1: '1학기', 2: '여름방학', 3: '2학기', 4: '겨울방학'}
+_SEMESTER_LABEL = dict(ProfileSemester.choices)
 
 
 def build_user_context(user) -> str:
@@ -131,11 +133,9 @@ CHAT_SYSTEM = """당신은 명지대학교 학생을 도와주는 AI 비서 '띵
      있으면 category(이수구분)만 담백하게 언급합니다.
    - 분반번호·전체 분반 목록·모든 강의시간은 **기본적으로 나열하지 않습니다.** 사용자가 분반/시간을
      물으면 그때 제공합니다.
-   - **학기 안내 주의**: `fallback_term`이 true이면, 사용자의 다음 학기(`requested_year`-`requested_semester`)에
-     아직 수강신청/개설 정보가 없어 작년 같은 학기(`target_year`-`target_semester`) 데이터로 추천한 것입니다.
-     이때 반드시 "다음 학기({requested}학기)는 아직 개설 정보가 없어 {target}학기 개설 과목 기준으로 추천한다"고
-     명확히 안내하고, **{target}학기(작년 학기)를 "다음 학기"라고 부르지 마세요.** "다음 학기" 표기에는 항상
-     `requested_year`-`requested_semester`를 씁니다. `fallback_term`이 false면 그냥 해당 학기로 안내합니다.
+   - `fallback_term`이 true이면 요청 학기에는 개설 정보가 없다고 알리고, 도구의 `note`에 적힌
+     실제 출처 연도·학기를 함께 안내합니다. “다음 학기”는 요청 학기를 가리킵니다.
+     개설 학기 코드 1·2는 정규 1·2학기, 3·4는 하계·동계 계절학기입니다.
 
 2. 시간표 조합 추천 ("시간표 짜줘", "시간표 추천", "21학점으로 짜줘", "아침 빼고 짜줘")
    - get_timetable_recommendations를 호출합니다. 반환된 각 plan은 **시간 충돌이 이미 검증된
@@ -175,10 +175,7 @@ CHAT_SYSTEM = """당신은 명지대학교 학생을 도와주는 AI 비서 '띵
      지어내지 마세요.
    - `engine_note`가 insufficient_candidates면 후보 과목 부족, low_diversity_pool이면 서로 다른
      조합 부족으로 plan이 3개 미만일 수 있습니다. 만든 만큼만 안내합니다.
-   - **학기 안내 주의**: `fallback_term`이 true이면 1번과 동일하게, 사용자의 다음 학기
-     (`requested_year`-`requested_semester`)는 개설 정보가 없어 작년 같은 학기
-     (`target_year`-`target_semester`) 기준으로 짠 것입니다. {target}학기를 "다음 학기"라고 부르지
-     마세요. "다음 학기" 표기엔 항상 `requested_year`-`requested_semester`를 씁니다.
+   - 대체 자료로 만든 시간표는 1번과 같이 요청 학기와 실제 개설 자료의 연도·학기를 함께 안내합니다.
 
 3. 이수현황 조회 ("내 이수현황", "전공 몇 학점 들었어", "필수전공 다 들었나", "졸업까지 학점 얼마나 남았어")
    - get_completion_status를 호출해 카테고리별 이수·필요·잔여 학점과 채플을 안내합니다.

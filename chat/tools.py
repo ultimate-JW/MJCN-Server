@@ -17,6 +17,7 @@ from typing import Any
 
 from django.db.models import Q
 
+from courses.advice import offering_term_label
 from courses.services import (
     MAX_NEXT_SEMESTER_RECOMMENDATIONS,
     _curriculum_first_slot,
@@ -336,7 +337,7 @@ def _resolve_term(user, args: dict[str, Any]):
 
     반환: (requested_year, requested_semester, target_year, target_semester, is_fallback_term)
       - requested_*: 사용자 관점의 '다음 학기' (fallback 전, 안내 표기용)
-      - target_*: 추천 데이터의 실제 출처 학기 (개설 정보 없으면 작년 같은 학기로 fallback)
+      - target_*: 추천 데이터의 실제 출처 학기 (개설 정보 없으면 대체 학기로 fallback)
     get_next_semester_courses / get_timetable_recommendations 공유.
     """
     target_year = args.get('target_year')
@@ -356,7 +357,7 @@ def _resolve_term(user, args: dict[str, Any]):
     # 이게 빠져서 AI가 fallback 학기(2025-2)를 '다음 학기'로 잘못 안내하던 버그가 있었다 (#205).
     requested_year, requested_semester = target_year, target_semester
 
-    # 다음 학기 개설 정보가 아직 없으면 작년 같은 학기로 fallback (#193 — 섹션 경로와 동일).
+    # 다음 학기 개설 정보가 아직 없으면 대체 학기로 fallback (#193 — 섹션 경로와 동일).
     target_year, target_semester, is_fallback_term = _resolve_offering_term(
         target_year, target_semester,
     )
@@ -367,16 +368,16 @@ def _fallback_term_note(requested_year, requested_semester,
                         target_year, target_semester, action: str) -> str:
     """fallback 학기 안내 문구 — 추천/시간표/조회 tool 공유 (#7 중복 제거, #205 표기 구분).
 
-    사용자의 '다음 학기'(requested)와 데이터 출처 학기(target, 작년 같은 학기)를 구분해,
+    사용자의 '다음 학기'(requested)와 데이터 출처 학기(target, 대체 학기)를 구분해,
     AI가 fallback 학기를 '다음 학기'로 잘못 부르지 않게 한다.
     action: 동작 표현 (예: '추천한 것이다.' / '시간표를 짠 것이다.' / '조회한 것이다.').
     """
+    requested = offering_term_label(requested_year, requested_semester)
+    source = offering_term_label(target_year, target_semester)
     return (
-        f' 단, 사용자의 다음 학기는 {requested_year}-{requested_semester}학기인데 아직 개설 정보가 '
-        f'없다. 그래서 작년 같은 학기인 {target_year}-{target_semester}학기 개설 과목으로 {action} '
-        f'사용자에게 "다음 학기({requested_year}-{requested_semester})는 아직 개설 정보가 없어 '
-        f'{target_year}-{target_semester}학기 기준"이라고 명확히 안내하고, '
-        f'{target_year}-{target_semester}학기를 "다음 학기"라고 부르지 말 것.'
+        f' 요청 학기({requested})의 개설 정보가 없어 {source} 개설 과목으로 {action} '
+        f'사용자에게 요청 학기와 자료 출처({source})를 함께 안내하고, '
+        f'{source}를 "다음 학기"라고 부르지 말 것.'
     )
 
 
@@ -444,7 +445,7 @@ def _get_timetable_recommendations(user, args: dict[str, Any]) -> dict[str, Any]
     elif engine_note == 'low_diversity_pool':
         note += ' 단, 서로 충분히 다른 조합이 부족해 3개 미만만 나왔다. 있는 만큼만 안내할 것.'
 
-    # fallback 학기면 requested(다음 학기) vs target(작년 같은 학기)을 반드시 구분 안내 (#205, #7 helper).
+    # fallback 학기면 requested(다음 학기) vs target(대체 학기)을 반드시 구분 안내 (#205, #7 helper).
     if is_fallback_term:
         note += _fallback_term_note(
             requested_year, requested_semester, target_year, target_semester,
@@ -455,7 +456,7 @@ def _get_timetable_recommendations(user, args: dict[str, Any]) -> dict[str, Any]
         # 사용자 관점의 다음 학기 (fallback 전). AI가 "다음 학기" 표기에 이 값을 쓰게 함.
         'requested_year': requested_year,
         'requested_semester': requested_semester,
-        # 시간표를 짠 실제 출처 학기 (fallback 시 작년 같은 학기).
+        # 시간표를 짠 실제 출처 학기 (fallback 시 대체 학기).
         'target_year': target_year,
         'target_semester': target_semester,
         'fallback_term': is_fallback_term,
@@ -523,7 +524,7 @@ def _get_next_semester_courses(user, args: dict[str, Any]) -> dict[str, Any]:
         # 사용자 관점의 다음 학기 (fallback 전). AI가 "다음 학기" 표기에 이 값을 쓰게 함.
         'requested_year': requested_year,
         'requested_semester': requested_semester,
-        # 추천 데이터의 실제 출처 학기 (fallback 시 작년 같은 학기).
+        # 추천 데이터의 실제 출처 학기 (fallback 시 대체 학기).
         'target_year': target_year,
         'target_semester': target_semester,
         'fallback_term': is_fallback_term,
@@ -713,12 +714,12 @@ def _lookup_course(user, args: dict[str, Any]) -> dict[str, Any]:
         '과목, 없으면 빈 배열) — "듣기 전에 뭐 필요해?"엔 이걸로 답할 것. '
         '교수 비교/분반 안내 시 이 데이터만 쓸 것. '
         '강의평·난이도·수강 경쟁률 같은 정보는 없으니 지어내지 말 것. '
-        f'조회 학기는 {target_year}-{target_semester}학기 기준이다. '
+        f'조회 학기는 {offering_term_label(target_year, target_semester)} 기준이다. '
         'match_count=0이면 그 이름/번호의 과목을 찾지 못했다고 안내할 것.'
     )
     if truncated:
         note += f' 매칭 과목이 많아 {MAX_LOOKUP_COURSES}개만 반환했다 — 더 구체적인 과목명/번호를 요청할 것.'
-    # 다음 학기 개설 정보가 아직 없어 작년 같은 학기로 조회한 경우 (#205 표기 구분, #7 helper).
+    # 다음 학기 개설 정보가 아직 없어 대체 학기로 조회한 경우 (#205 표기 구분, #7 helper).
     if is_fallback_term:
         note += _fallback_term_note(
             requested_year, requested_semester, target_year, target_semester,

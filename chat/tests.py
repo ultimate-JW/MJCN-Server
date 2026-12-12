@@ -6,6 +6,7 @@ PR 3 범위: 첨부파일 업로드 (multipart) + validation.
 Step 1 (#98): chat AI에 사용자 프로필 컨텍스트 주입.
 """
 
+from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -1594,6 +1595,46 @@ class NextSemesterFallbackDispatcherTests(TestCase):
             course=self.course, year=2025, semester=2,
             section_no='01', professor='김교수',
         )
+
+    def test_프로필_정규학기와_방학에_따른_추천과_졸업판정(self):
+        self.user.grade = 3
+        cases = [
+            (1, '1학기', date(2026, 4, 1), (2026, 2), 3),
+            (2, '여름방학', date(2026, 7, 1), (2026, 2), 3),
+            (3, '2학기', date(2026, 10, 1), (2027, 1), 2),
+            (4, '겨울방학', date(2027, 1, 1), (2027, 1), 2),
+        ]
+        for profile, label, today, next_term, remaining in cases:
+            with self.subTest(profile=profile), patch('courses.services.date', wraps=date) as clock:
+                clock.today.return_value = today
+                self.user.semester = profile
+                self.assertIn(f'3학년 {label}', build_user_context(self.user))
+                out = dispatch_tool_call(self.user, 'get_next_semester_courses', {})
+                self.assertEqual((out['requested_year'], out['requested_semester']), next_term)
+                status = dispatch_tool_call(self.user, 'get_completion_status', {})
+                self.assertEqual(status['feasibility']['remaining_semesters'], remaining)
+
+    def test_권장학기_일치_이유는_개설자료의_정규학기로_비교(self):
+        args = {'target_year': 2025, 'target_semester': 2}
+        for profile, matches in [(2, False), (3, True)]:
+            with self.subTest(profile=profile):
+                self.user.semester = profile
+                out = dispatch_tool_call(self.user, 'get_next_semester_courses', args)
+                self.assertEqual('grade_semester_match' in out['courses'][0]['reasons'], matches)
+
+    def test_대체_자료의_실제_학년도와_계절학기를_안내(self):
+        self.course.offerings.update(year=2023, semester=3)
+        for tool, args in [
+            ('get_next_semester_courses', {}),
+            ('get_timetable_recommendations', {}),
+            ('lookup_course', {'query': self.course.name}),
+        ]:
+            with self.subTest(tool=tool):
+                out = dispatch_tool_call(self.user, tool, {'target_year': 2026, 'target_semester': 2, **args})
+                self.assertEqual((out['target_year'], out['target_semester']), (2023, 3))
+                self.assertIn('2026-2학기', out['note'])
+                self.assertIn('2023년 하계 계절학기', out['note'])
+                self.assertNotIn('작년', out['note'])
 
     def test_요청학기_데이터없으면_작년학기로_fallback하고_과목제공(self):
         out = dispatch_tool_call(

@@ -16,6 +16,10 @@ from __future__ import annotations
 
 import re
 
+from accounts.semesters import regular_semester
+
+from .models import Course
+
 # 관심분야 칩 치환용 — custom_text 첫 키워드 추출 (구분자: 콤마/공백/슬래시/가운뎃점).
 # 표시용이라 services와 달리 lower 안 함 (예: 'AI' 원형 유지).
 _KEYWORD_SPLIT_RE = re.compile(r'[,\s/·]+')
@@ -25,7 +29,7 @@ _MAJOR_CATEGORIES = {'전공필수', '전공선택'}
 _LIBERAL_CATEGORIES = {'공통교양', '핵심교양', '학문기초교양', '일반교양'}
 
 
-# (학년, 정규학기) → 행동 멘트. 8칸. 계절학기(3/4)는 직전 정규학기 멘트로 fallback.
+# (학년, 정규학기) → 행동 멘트. 8칸. 방학에는 직전 정규학기 멘트로 fallback.
 STAGE_MESSAGES = {
     (1, 1): "대학 생활을 시작하는 시기예요. 학습 리듬을 잡고 기초 과목을 충실히 들어두세요.",
     (1, 2): "다양한 분야를 경험하며 관심사를 찾기 좋은 시기예요. 교양을 폭넓게 들어보세요.",
@@ -41,11 +45,7 @@ _DEFAULT_STAGE = "이번 학기 목표를 정하고 필요한 과목을 차근�
 
 def stage_message(grade, semester):
     """(학년, 학기) 고정 행동 멘트. 학년/학기 미입력 시 기본 멘트."""
-    if grade is None or semester is None:
-        return _DEFAULT_STAGE
-    # 계절학기(3=하계/4=동계)는 직전 정규학기 멘트 재사용
-    normal_sem = 1 if semester in (1, 3) else 2
-    return STAGE_MESSAGES.get((grade, normal_sem), _DEFAULT_STAGE)
+    return STAGE_MESSAGES.get((grade, regular_semester(semester)), _DEFAULT_STAGE)
 
 
 def build_user_insight(signals):
@@ -80,14 +80,17 @@ def _top_fragment(signals):
     return "여러 선택지가 열려 있는"
 
 
-# 다음학기 개설 정보가 아직 없어 직전 학기(작년 같은 학기) 데이터로 추천했을 때의 안내 (#164 발견1, #192)
-# fallback 대상 학기(year/semester)를 문구에 명시해 "무슨 기준으로 추천했는지"가 끊기지 않고 바로 이어지게 함.
+def offering_term_label(year, semester):
+    label = dict(Course.SEMESTER_OPEN_CHOICES).get(semester, f"학기 코드 {semester}")
+    return f"{year}-{label}" if semester in (1, 2) else f"{year}년 {label}"
+
+
 def fallback_term_note(year, semester):
     """fallback 학기 기준 추천 안내 문구. year/semester가 없으면 학기 미명시 버전으로 폴백."""
     if year is None or semester is None:
         # 학기를 못 특정하는 예외 케이스 — 기존 톤 유지 (학기 숫자 없이)
-        return "아직 다음 학기 개설 정보가 없어서, 작년 같은 학기 과목 데이터를 기준으로 추천해드릴게요."
-    return f"아직 다음 학기 개설 정보가 없어서, {year}-{semester}학기 개설 과목을 기준으로 추천해드릴게요."
+        return "아직 다음 학기 개설 정보가 없어서, 확인 가능한 개설 과목 데이터를 기준으로 추천해드릴게요."
+    return f"아직 다음 학기 개설 정보가 없어서, {offering_term_label(year, semester)} 개설 과목을 기준으로 추천해드릴게요."
 
 
 def build_advice(user, signals, *, is_fallback_term=False,
