@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date
+from heapq import nlargest
+from operator import itemgetter
 from typing import Any
 
-from django.db.models import Q
+from django.db import connection
+from django.db.models import Case, F, Q, Value, When
 
 from courses.services import (
     MAX_NEXT_SEMESTER_RECOMMENDATIONS,
@@ -28,6 +30,7 @@ from courses.services import (
 from common.matching import SYNONYM_MAP, _contains_term, score_combined
 from courses.models import Course, CourseOffering
 from information.models import Information
+from information.services import open_information
 from notices.models import Notice
 from timetables.services.pipeline import PREFERENCE_FIELDS, recommend_timetables
 
@@ -272,7 +275,7 @@ TOOLS_SCHEMA = [
             'name': 'search_information',
             'description': (
                 '**교외(외부)** 공모전·대외활동·부트캠프·지원사업 정보를 키워드로 검색해 '
-                '아직 마감되지 않은 상위 N건을 반환한다. 데이터 출처는 wevity 등 외부 공모전 '
+                '활성 상태이고 아직 마감되지 않은 상위 N건을 반환한다. 데이터 출처는 wevity 등 외부 공모전 '
                 '사이트 크롤링으로, 명지대 자체 행사·공지는 여기 포함되지 않는다. '
                 '학교 밖 공모전·대외활동·인턴십 류 질문에만 호출한다. '
                 '"교내" "학교 안" "명지대" 같은 의도가 명시되면 이 tool 대신 search_notices를 사용한다. '
@@ -888,6 +891,11 @@ def _recent_notices_fallback(query: str) -> dict[str, Any]:
     }
 
 
+def _json_string(value: str) -> str:
+    # SQLite JSONField는 한글을 유니코드 이스케이프로, PostgreSQL jsonb는 원문으로 저장한다.
+    return json.dumps(value, ensure_ascii=connection.vendor == 'sqlite')
+
+
 def _search_notices(args: dict[str, Any]) -> dict[str, Any]:
     query = (args.get('query') or '').strip()
     tokens = _tokenize_query(query)
@@ -895,26 +903,20 @@ def _search_notices(args: dict[str, Any]) -> dict[str, Any]:
         # "새로 뜬 공지 있어?" 같이 의미 있는 키워드 없는 의도 질문 — 최신 N건 fallback (#131)
         return _recent_notices_fallback(query)
 
-    # title icontains (전체 토큰 OR) + tags 매칭
-    title_q = Q()
-    for t in tokens:
-        title_q |= Q(title__icontains=t)
+    matches = Q()
+    score = Value(0)
+    for token in set(tokens):
+        title = Q(title__icontains=token)
+        tag = Q(tags__icontains=_json_string(token))
+        matches |= title | tag | Q(content__icontains=token)
+        # 정확한 태그는 2점, 제목은 1점. 본문만 일치하면 최신순으로 노출한다.
+        score += Case(When(tag, then=2), default=0) + Case(When(title, then=1), default=0)
 
-    qs = (
-        Notice.objects
-        .filter(title_q)
-        .order_by('-published_at')[:MAX_SEARCH_RESULTS * 3]  # 후처리 정렬 위해 넉넉히
+    top = list(
+        Notice.objects.filter(matches)
+        .only('title', 'url', 'source', 'published_at', 'end_date', 'tags')
+        .order_by(score.desc(), '-published_at', '-pk')[:MAX_SEARCH_RESULTS]
     )
-    scored = []
-    token_set = set(tokens)
-    for notice in qs:
-        tags_set = {t.lower() for t in (notice.tags or [])}
-        tag_hits = len(token_set & tags_set)
-        title_hits = sum(1 for t in tokens if t in (notice.title or '').lower())
-        scored.append((tag_hits * 2 + title_hits, notice))
-
-    scored.sort(key=lambda x: (-x[0], -x[1].published_at.timestamp()))
-    top = [n for s, n in scored[:MAX_SEARCH_RESULTS]]
 
     return {
         'count': len(top),
@@ -935,12 +937,7 @@ def _information_to_payload(info: Information) -> dict[str, Any]:
 
 def _recent_information_fallback(query: str) -> dict[str, Any]:
     """키워드 없는 의도 질문 fallback — 마감 미경과 임박 N건 반환 (#131)."""
-    today = date.today()
-    qs = (
-        Information.objects
-        .filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
-        .order_by('end_date', '-id')[:MAX_SEARCH_RESULTS]
-    )
+    qs = open_information().order_by(F('end_date').asc(nulls_last=True), '-pk')[:MAX_SEARCH_RESULTS]
     return {
         'count': qs.count(),
         'query': query,
@@ -963,38 +960,28 @@ def _search_information(args: dict[str, Any]) -> dict[str, Any]:
     for t in token_set:
         expanded |= SYNONYM_MAP.get(t, set())
 
-    # DB 프리필터 — 확장 검색어 중 하나라도 title에 부분일치 (synonym-only 매칭도 후보에 포함).
-    title_q = Q()
+    matches = Q()
     for term in expanded:
-        title_q |= Q(title__icontains=term)
+        matches |= Q(title__icontains=term)
+    for token in token_set:
+        # 복합 카테고리(예: 영상/사진)도 후보에 넣고, 정확한 토큰 일치는 score_combined에서 판정한다.
+        matches |= Q(categories__icontains=_json_string(token)[1:-1])
 
-    # 만료된 정보는 제외 (end_date 지남)
-    today = date.today()
-    qs = (
-        Information.objects
-        .filter(title_q)
-        .filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
-        .order_by('end_date', '-id')[:MAX_SEARCH_RESULTS * 3]
+    candidates = (
+        open_information().filter(matches)
+        .only('title', 'categories', 'end_date', 'url')
+        .order_by(F('end_date').asc(nulls_last=True), '-pk')
     )
-
-    scored = []
-    for info in qs:
-        # 키워드당 1점 캡 — categories 토큰 완전일치 OR title 동의어 부분일치 (common.matching 재사용).
-        # contest-guide(score_combined)와 동일 기준 → 진입점별 매칭 불일치 해소.
-        score = score_combined(token_set, info.categories or [], info.title or '')
-        if score:   # DB icontains 프리필터가 통과시킨 latin 오매칭(_contains_term 미통과)은 0점 → 제외
-            scored.append((score, info))
-
-    # 점수 DESC, 마감 임박 우선
-    scored.sort(key=lambda x: (
-        -x[0],
-        x[1].end_date or date.max,
-    ))
-    top = [i for s, i in scored[:MAX_SEARCH_RESULTS]]
+    scored = (
+        (score_combined(token_set, item.categories, item.title), item)
+        for item in candidates.iterator()
+    )
+    # 동점이면 조회 순서(마감 임박순)를 유지한다. 최종 점수를 계산한 뒤 상위 N건만 남긴다.
+    top = [item for score, item in nlargest(MAX_SEARCH_RESULTS, scored, key=itemgetter(0)) if score]
 
     return {
         'count': len(top),
         'query': query,
-        'note': '교내외 정보 검색 결과 (마감 미경과만, 관심 키워드 동의어 확장 매칭). URL은 원문 링크.',
+        'note': '모집 중인 대외활동 검색 결과 (관심 키워드 동의어 확장 매칭). URL은 원문 링크.',
         'results': [_information_to_payload(i) for i in top],
     }

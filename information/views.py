@@ -2,7 +2,6 @@ import json
 
 from django.db import connection
 from django.db.models import F, Q
-from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.generics import ListAPIView, RetrieveAPIView
@@ -17,7 +16,7 @@ from .serializers import (
     InformationDetailSerializer,
     InformationListSerializer,
 )
-from .services import build_contest_guide
+from .services import build_contest_guide, open_information
 
 
 # end_date secondary sort key — 빠른 순, NULL은 마지막 (timestamp 최대값으로)
@@ -78,14 +77,8 @@ class InformationListView(ListAPIView):
     serializer_class = InformationListSerializer
 
     def get_queryset(self):
-        qs = Information.objects.all()
-
         include_expired = self.request.query_params.get('include_expired', '').lower() == 'true'
-        if not include_expired:
-            today = timezone.localdate()
-            qs = qs.filter(is_active=True).filter(
-                Q(end_date__isnull=True) | Q(end_date__gte=today)
-            )
+        qs = Information.objects.all() if include_expired else open_information()
 
         q = self.request.query_params.get('q')
         if q:
