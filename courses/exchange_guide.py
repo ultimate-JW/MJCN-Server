@@ -11,6 +11,8 @@ phrasing(아래 템플릿)을 나눠 추후 LLM 생성으로 교체 가능하게
 """
 from __future__ import annotations
 
+from accounts.semesters import regular_semester
+
 # 옵션 표시 메타 — 두 선택지의 라벨/아이콘 (디자인 🎓 교환학생 / 🌍 해외 인턴십)
 OPT_EXCHANGE = '교환학생'
 OPT_INTERN = '해외 인턴십'
@@ -51,11 +53,6 @@ def interest_signal(user) -> dict:
 
 # ─── 학년·학기 / 스테이지 헬퍼 ───────────────────────────────────────────
 
-def _normal_semester(semester) -> int:
-    """계절학기(3=하계/4=동계)는 직전 정규학기로 환산 (1 또는 2). 미입력 시 1."""
-    return 1 if semester in (1, 3) else 2
-
-
 def _stage(grade) -> str:
     """학년 → ④⑤ 스테이지. 1~2=early / 3=mid / 4=late. 미입력 시 mid(중립)."""
     if grade in (1, 2):
@@ -92,7 +89,7 @@ _DEFAULT_STAGE_ADVICE = "{name}님께 맞춰 교환학생과 해외 인턴 방�
 def build_advice(user) -> dict:
     """② 조언 — (학년, 정규학기) 템플릿에 이름/전공/학년/학기 슬롯 치환."""
     grade = getattr(user, 'grade', None)
-    sem = _normal_semester(getattr(user, 'semester', None))
+    sem = regular_semester(getattr(user, 'semester', None))
     name = (getattr(user, 'name', '') or '').strip() or '회원'
     major = (getattr(user, 'major', '') or '').strip() or '전공'
     template = THEME_STAGE_ADVICE.get((grade, sem), _DEFAULT_STAGE_ADVICE)
@@ -138,7 +135,7 @@ def _band(score: int) -> str:
 def build_necessity(user, signal: dict) -> list:
     """③ 별점 — base 점수 + global이면 교환 +1(상한 5). 각 옵션 {option, icon, score, reason}."""
     grade = getattr(user, 'grade', None)
-    sem = _normal_semester(getattr(user, 'semester', None))
+    sem = regular_semester(getattr(user, 'semester', None))
     exch, intern = NECESSITY_SCORE.get((grade, sem), (3, 3))  # 미입력 방어 — 중립 3/3
     if signal.get('global'):
         exch = min(exch + 1, 5)              # 글로벌 지향 학생만 교환 +1

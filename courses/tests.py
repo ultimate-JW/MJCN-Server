@@ -309,7 +309,7 @@ def _make_user(email='student@mju.ac.kr', **overrides):
         password='testpass123',
         name='홍길동',
         grade=2,
-        semester=2,
+        semester=3,  # 프로필의 2학기
         admission_year=2024,
         graduation_year=2027,
         graduation_month=8,
@@ -2120,7 +2120,7 @@ class NextSemesterSectionsAPITests(APITestCase):
         self.assertEqual(set(res.data.keys()),
                          {'target_year', 'target_semester', 'advice',
                           'interest_courses', 'linked_courses', 'quick_questions'})
-        # user.semester=2 → 다음은 학기 1
+        # 프로필 값 3(2학기) → 다음은 정규 1학기
         self.assertEqual(res.data['target_semester'], 1)
 
     def test_관심사_1개면_그_키워드로_최대3개(self):
@@ -2230,8 +2230,8 @@ class AdviceTests(SimpleTestCase):
 
     def test_stage_message_계절학기는_직전정규학기(self):
         from courses.advice import stage_message, STAGE_MESSAGES
-        # 하계(3) → 1학기 멘트, 동계(4) → 2학기 멘트
-        self.assertEqual(stage_message(3, 3), STAGE_MESSAGES[(3, 1)])
+        # 여름방학(2) → 1학기 멘트, 겨울방학(4) → 2학기 멘트
+        self.assertEqual(stage_message(3, 2), STAGE_MESSAGES[(3, 1)])
         self.assertEqual(stage_message(2, 4), STAGE_MESSAGES[(2, 2)])
 
     def test_stage_message_학년미입력_기본(self):
@@ -2561,8 +2561,8 @@ class ExchangeGuideTemplateTests(SimpleTestCase):
 
     def test_계절학기_직전정규학기로_치환(self):
         from courses.exchange_guide import build_advice
-        # semester=3(하계) → 정규 1학기 템플릿
-        text = build_advice(_guide_user(grade=2, semester=3))['stage_message']
+        # 프로필 값 2(여름방학) → 정규 1학기 템플릿
+        text = build_advice(_guide_user(grade=2, semester=2))['stage_message']
         self.assertIn('전공 기초를 다지는', text)  # (2,1) 템플릿
 
     def test_별점_base_31학기_교환2_인턴4(self):
@@ -2579,7 +2579,7 @@ class ExchangeGuideTemplateTests(SimpleTestCase):
         items = build_necessity(_guide_user(grade=3, semester=1), {'global': True, 'handson': False})
         self.assertEqual(next(i['score'] for i in items if i['option'] == '교환학생'), 3)
         # 2-2 교환 base 5 → global이어도 상한 5
-        items = build_necessity(_guide_user(grade=2, semester=2), {'global': True, 'handson': False})
+        items = build_necessity(_guide_user(grade=2, semester=3), {'global': True, 'handson': False})
         self.assertEqual(next(i['score'] for i in items if i['option'] == '교환학생'), 5)
 
     def test_별점_handson은_점수에_영향없음(self):
@@ -2761,6 +2761,14 @@ class GraduationFeasibilityTests(TestCase):
         )
         return compute_graduation_feasibility(user, status_dict)
 
+    def test_졸업_예정월에_따른_남은_커리큘럼_학기(self):
+        from courses.services import _remaining_regular_semesters
+        user = _make_user(grade=3, semester=2, graduation_year=2028, graduation_month=2)
+        # 2026년 여름 이후: 2026-2, 2027-1, 2027-2까지 세 학기.
+        self.assertEqual(_remaining_regular_semesters(user, 2026, 2), 3)
+        user.graduation_month = 8
+        self.assertEqual(_remaining_regular_semesters(user, 2026, 2), 4)
+
     def test_남은학기로_충분하면_on_track_true(self):
         # 1학년 1학기: R=(4-1)*2+(2-1)=7, max=7*21=147 ≥ 100 → on_track
         f = self._feasibility(100, grade=1, semester=1)
@@ -2773,7 +2781,7 @@ class GraduationFeasibilityTests(TestCase):
 
     def test_초과학기_학점부족이면_on_track_false_blocker(self):
         # 4학년 2학기: R=0, max=0 인데 30학점 남음 → 추가 학기 필요
-        f = self._feasibility(30, grade=4, semester=2)
+        f = self._feasibility(30, grade=4, semester=3)
         self.assertEqual(f['remaining_semesters'], 0)
         self.assertFalse(f['on_track'])
         blocker = next(b for b in f['blockers'] if b['code'] == 'credits_over_capacity')

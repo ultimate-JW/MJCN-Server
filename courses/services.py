@@ -18,6 +18,8 @@ from datetime import date
 
 from django.db.models import Prefetch, Q
 
+from accounts.semesters import regular_semester
+
 from .advice import build_advice, build_quick_questions
 from .career_roadmap import (
     CAREER_STEP5_SIZE,
@@ -64,6 +66,13 @@ def _foreign_major_versions_to_exclude(user_major):
 # 5.3.4 졸업일 추정
 # ────────────────────────────────────────
 
+def _regular_terms_after_grade(grade, profile_semester):
+    semester = regular_semester(profile_semester)
+    if grade is None or semester is None:
+        return None
+    return max((4 - grade) * 2 + (2 - semester), 0)
+
+
 def _estimate_graduation_year_month(user):
     """
     사용자가 graduation_year / graduation_month를 직접 입력하지 않은 경우,
@@ -86,10 +95,9 @@ def _estimate_graduation_year_month(user):
     반환: (graduation_year, graduation_month) 또는 (None, None)
       - grade 또는 semester가 None이면 추정 불가 → (None, None)
     """
-    if user.grade is None or user.semester is None:
+    R = _regular_terms_after_grade(user.grade, user.semester)
+    if R is None:
         return None, None
-
-    R = max((4 - user.grade) * 2 + (2 - user.semester), 0)
 
     today = date.today()
     if 3 <= today.month <= 8:
@@ -366,13 +374,12 @@ def compute_graduation_feasibility(user, status):
     total_remaining = status['total_remaining']
 
     # 남은 학기(현재 학기 이후). 초과학기(4-2 이후)는 0으로 깔림 → on_track 판정이 그걸 드러냄.
-    if user.grade is not None and user.semester is not None:
-        remaining_semesters = max((4 - user.grade) * 2 + (2 - user.semester), 0)
+    remaining_semesters = _regular_terms_after_grade(user.grade, user.semester)
+    if remaining_semesters is not None:
         max_attainable = remaining_semesters * GRAD_FEASIBILITY_SEMESTER_CAP
         # 남은 학점이 향후 학기 용량 안에 들어오면 (학점 기준) 일정상 졸업 가능
         on_track = total_remaining <= max_attainable
     else:
-        remaining_semesters = None
         max_attainable = None
         on_track = None
 
@@ -843,6 +850,7 @@ def recommend_next_semester_courses(user, *, target_year=None, target_semester=N
     # 후보별 점수 계산
     # 선수과목 hard filter — 동일 학과 학생이 선수과목 안 들었으면 후보에서 제외 (#47 7번, 5.3.1·5.3.2 일원화)
     # 타과생은 prereq 제한 면제 (학과 외부 학생이 prereq 모두 들었을 가능성 거의 없음 — 강제하면 결과 빈 학기)
+    user_regular_semester = regular_semester(user.semester)
     scored = []
     for course in candidates:
         prereq_ids = {cp.prerequisite_id for cp in course.prerequisites.all()}
@@ -851,7 +859,7 @@ def recommend_next_semester_courses(user, *, target_year=None, target_semester=N
         score = calculate_recommendation_score(
             course,
             user_grade=user.grade,
-            user_semester=user.semester,
+            user_semester=user_regular_semester,
             user_major=user.major,
             user_interest_categories=user_interest_categories,
             short_categories=short_categories,
@@ -864,7 +872,7 @@ def recommend_next_semester_courses(user, *, target_year=None, target_semester=N
         course.recommend_reasons = recommendation_reasons(
             course,
             user_grade=user.grade,
-            user_semester=user.semester,
+            user_semester=user_regular_semester,
             user_interest_categories=user_interest_categories,
             short_categories=short_categories,
             course_tags=course.tags,
@@ -1024,7 +1032,7 @@ def _resolve_offering_term(target_year, target_semester):
     """target 학기에 개설(CourseOffering) 데이터가 있으면 그대로, 없으면 fallback (#164 발견1).
 
     다음 학기 개설 정보가 아직 안 올라온 경우(예: 2026-2 미공개) 빈 추천 대신
-    '작년 같은 학기'(예: 2025-2) 데이터로 추천하도록 학기를 바꿔준다.
+    개설 기록이 있는 학기(예: 2025-2) 데이터로 추천하도록 학기를 바꿔준다.
 
     반환: (year, semester, is_fallback)
       - target에 데이터 있음 → (target_year, target_semester, False)
@@ -1038,7 +1046,7 @@ def _resolve_offering_term(target_year, target_semester):
     if has_target:
         return target_year, target_semester, False
 
-    # 같은 학기의 직전 연도 — '작년 같은 학기'
+    # 같은 학기 개설 기록이 있는 가장 최근의 이전 연도
     prior_year = (
         CourseOffering.objects
         .filter(semester=target_semester, year__lt=target_year)
@@ -1083,7 +1091,7 @@ def build_next_semester_sections(user, *, target_year=None, target_semester=None
         if target_semester is None:
             target_semester = auto_sem
 
-    # 다음 학기 개설 정보가 아직 없으면 작년 같은 학기로 fallback (#164 발견1) — 빈 화면 방지
+    # 다음 학기 개설 정보가 아직 없으면 개설 자료가 있는 학기로 fallback (#164 발견1) — 빈 화면 방지
     target_year, target_semester, is_fallback_term = _resolve_offering_term(
         target_year, target_semester,
     )
@@ -1239,31 +1247,27 @@ def _next_curriculum_slot(year, sem, *, include_summer, include_winter):
 def _curriculum_first_slot(user):
     """추천 시작 학기 슬롯 결정. 사용자 입력 학기를 우선 신뢰 (spec 5.3.4 정책 동일)."""
     today = date.today()
-    if user.semester == 1:
-        return today.year, 2          # 1학기 듣는 중 → 다음은 같은 해 2학기
-    if user.semester == 2:
-        return today.year + 1, 1      # 2학기 듣는 중 → 다음 해 1학기
-    # 학기 정보 없을 때 calendar 기반 fallback
-    if 3 <= today.month <= 8:
-        return today.year, 2          # 봄 시즌이면 같은 해 2학기부터
-    return today.year + 1, 1          # 가을 시즌이면 다음 해 1학기부터
+    semester = regular_semester(user.semester)
+    if semester is None:
+        semester = 1 if 3 <= today.month <= 8 else 2
+    if semester == 1:
+        return today.year, 2
+    # 1~2월은 전년도 2학기 직후이므로 곧 시작하는 1학기는 올해다.
+    spring_year = today.year if today.month <= 2 else today.year + 1
+    return spring_year, 1
 
 
-def _remaining_regular_semesters(user):
+def _remaining_regular_semesters(user, first_year, first_sem):
     """졸업까지 남은 정규학기 수 (계절학기 제외)."""
-    today = date.today()
-    current_year = today.year
-    current_sem = 1 if 3 <= today.month <= 8 else 2
-
-    # 사용자가 graduation_year/month 입력했으면 거기 기반
     if user.graduation_year and user.graduation_month:
-        grad_sem = 1 if user.graduation_month <= 8 else 2
-        n = (user.graduation_year - current_year) * 2 + (grad_sem - current_sem)
-        return max(1, n)
-    # 미입력 fallback — grade/semester로 추정
-    grade = user.grade or 1
-    semester = user.semester or 1
-    return max(1, (4 - grade) * 2 + (2 - semester))
+        # 2월 졸업의 마지막 정규학기는 전년도 2학기, 8월 졸업은 당해 1학기.
+        if user.graduation_month == 2:
+            last_year, last_sem = user.graduation_year - 1, 2
+        else:
+            last_year, last_sem = user.graduation_year, 1
+        return max(1, (last_year - first_year) * 2 + last_sem - first_sem + 1)
+    remaining = _regular_terms_after_grade(user.grade or 1, user.semester or 1)
+    return max(1, remaining or 0)
 
 
 def generate_curriculum_plans(
@@ -1407,7 +1411,7 @@ def _build_curriculum_context(user, *, include_summer, include_winter):
         'prereq_ids_by_course_id': prereq_ids_by_course_id,
         'first_year': first_year,
         'first_sem': first_sem,
-        'remaining_semesters': _remaining_regular_semesters(user),
+        'remaining_semesters': _remaining_regular_semesters(user, first_year, first_sem),
         'interest_categories': interest_categories,
     }
 
@@ -1424,6 +1428,7 @@ def _build_single_plan(context, *, user, max_credits, category_weights, interest
     plan_used_names = set()                                # 같은 이름 다른 코드 중복 방지 (학칙 §9, #47)
     plan_completed_ids = set(context['completed_ids'])     # 사용자 이수 + plan 진행분
 
+    user_regular_semester = regular_semester(user.semester)
     year, sem = context['first_year'], context['first_sem']
     regular_count = 0                                       # 정규학기만 카운트
     semesters = []
@@ -1453,7 +1458,7 @@ def _build_single_plan(context, *, user, max_credits, category_weights, interest
             base = calculate_recommendation_score(
                 course,
                 user_grade=user.grade,
-                user_semester=user.semester,
+                user_semester=user_regular_semester,
                 user_major=user.major,
                 user_interest_categories=context['interest_categories'],
                 short_categories=short_cats,
