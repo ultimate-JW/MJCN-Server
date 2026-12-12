@@ -120,7 +120,11 @@ def process_turn(user, first, token):
     room_id = first.room_id
     messages = ChatMessage.objects.filter(room_id=room_id)
     try:
-        if not messages.filter(pk__lt=first.pk).exists() and not first.room.title:
+        if (
+            first.retry_requested_at is None
+            and not messages.filter(pk__lt=first.pk).exists()
+            and not first.room.title
+        ):
             try:
                 title, category = classify_and_title(first.content)
             except AIClientError:
