@@ -1250,7 +1250,8 @@ LLM이 사용자 답변("21학점 빡세게", "교양 위주" 등)을 받아 아
 
   - 잔여 학기:
     ```python
-    R = (4 - 학년) * 2 + (2 - 학기)
+    # 프로필 값 1·2는 정규 1학기, 3·4는 정규 2학기로 환산한다.
+    R = max(0, (4 - 학년) * 2 + (2 - 정규학기))
     ```
 
   - 가입 시점 시즌
@@ -1493,7 +1494,7 @@ tool)·공지 추천과 **같은 과목**이 나오도록 보장(같은 상위 N
   - `user_insight`: 추천 결과 신호(밀린 필수 / 후수과목 / 관심분야 매칭 / 우세 이수구분)에서
     도출한 근거 멘트 — 사용자마다 다름
   - `stage_message`: `(학년, 학기)` 고정 행동 멘트 — 같은 학기 학생은 동일
-  - `term_note`: 다음 학기 개설 정보 미공개 시 작년 같은 학기 데이터 기반 안내 (아니면 빈 문자열)
+  - `term_note`: 다음 학기 개설 정보 미공개 시 실제 사용한 개설 자료의 연도·학기 안내 (아니면 빈 문자열)
   - 규칙 기반(LLM 없음). 신호 추출과 phrasing 분리 → 추후 LLM phrasing 교체 가능
 - **③ 수강 과목 권장** — 같은 풀을 두 우선순위로 분리
   - `interest_courses` (관심분야 추천): 관심사 `custom_text` 키워드 ↔ `course.name` 부분일치,
@@ -1503,8 +1504,7 @@ tool)·공지 추천과 **같은 과목**이 나오도록 보장(같은 상위 N
 - **④ 띵똥이에게 물어보기** (`quick_questions`): 탭하면 챗으로 전송될 숏컷 `{label, prompt}` 3개.
   관심분야 칩은 `custom_text` 첫 키워드 치환
 - **개설 학기 fallback (#164)**: target 학기 개설(`CourseOffering`) 데이터가 없으면
-  같은 학기 직전 연도로 자동 교체(예: 2026-2 미공개 → 2025-2) + `advice.term_note` 안내.
-  빈 화면 방지.
+  이전 연도 중 같은 학기의 최신 자료를 우선 사용한다. 해당 학기 자료가 없으면 전체 개설 자료에서 대체 학기를 조회한다. `advice.term_note`에 실제 사용한 연도와 학기를 표시한다.
 
 #### 5.3.8 취업·진로 로드맵 테마 상세 (#171)
 
@@ -1952,7 +1952,7 @@ score = 콘텐츠 태그 토큰과 하나라도 겹치는 사용자 관심사의
 | Method | URL | 인증 | 설명 |
 |--------|-----|------|------|
 | GET | `/api/v1/courses/recommend/next/?year=&semester=` | O | 다음학기 수강과목 추천 (쿼리 미지정 시 사용자 학기 기반 자동, spec 5.3.1, #36). semester ∉ {1,2,3,4} 또는 비숫자 → 400 |
-| GET | `/api/v1/courses/recommend/next/sections/?year=&semester=` | O | 수강신청 테마 상세 — 조언(`advice`) + 관심분야/지난학기 2섹션(`interest_courses`/`linked_courses`) + 질문칩(`quick_questions`) (spec 5.3.7, #164). 개설 데이터 없으면 작년 같은 학기 fallback |
+| GET | `/api/v1/courses/recommend/next/sections/?year=&semester=` | O | 수강신청 테마 상세 — 조언(`advice`) + 관심분야/지난학기 2섹션(`interest_courses`/`linked_courses`) + 질문칩(`quick_questions`) (spec 5.3.7, #164). 개설 데이터가 없으면 이전 연도의 같은 학기 자료를 우선 사용하고, 없으면 가장 최근 개설 자료를 사용 |
 | GET | `/api/v1/courses/recommend/career/roadmap/?year=&semester=` | O | 취업·진로 로드맵 테마 상세 — 조언(`advice`) + 준비도(`readiness`) + STEP 1~6 로드맵(`roadmap`, STEP5는 5.3.1 추천 주입) + 질문칩(`quick_questions`) (spec 5.3.8, #171). 직무 미입력/미지원 시 `note` 머신 코드 |
 | GET | `/api/v1/courses/exchange-guide/` | O | 교환학생·해외 인턴십 가이드 테마 상세 — 조언(`advice`) + 필요도 별점(`necessity`) + 판단기준(`evaluation`) + 시점추천(`current_recommendation`) + 질문칩(`quick_questions`) (spec 5.3.9, #180). 학년·학기 메인 + 관심사 보조, 규칙 기반 |
 | GET | `/api/v1/courses/study-tips/` | O | 학업 스트레스 & 시간관리 꿀팁 테마 상세 — 조언(`advice`) + 꿀팁 섹션(`sections`, 마음/시간 관리 카드) + 질문칩(`quick_questions`) (spec 5.3.10, #190). 개인화·LLM 없는 정적 콘텐츠 |
