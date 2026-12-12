@@ -5,6 +5,9 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, StringConstraints, ValidationError
 
 
+from notices.ai.client import AIResponseParseError
+
+
 BLOCK_VERSION = 1
 CARD_TITLE = '주요 내용'
 BLOCK_PROMPT = """최종 답변은 JSON 객체로 반환하세요.
@@ -44,7 +47,7 @@ def build_reply(raw, refs):
     except ValidationError:
         fallback = data.get('markdown') if isinstance(data, dict) else data
         if not isinstance(fallback, str) or not fallback.strip():
-            fallback = '답변을 표시할 수 없어요. 다시 질문해 주세요.'
+            raise AIResponseParseError('표시할 수 있는 답변 본문이 없습니다.')
         answer = Answer(markdown=fallback)
 
     lines = [answer.markdown]

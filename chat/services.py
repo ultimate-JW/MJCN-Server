@@ -11,6 +11,7 @@ import json
 from typing import Iterable
 
 from django.conf import settings
+from jsonschema import Draft202012Validator
 
 from notices.ai.client import AIClientError, AIResponseParseError, get_client
 
@@ -25,6 +26,40 @@ _MAX_TOOL_ROUNDS = 3
 
 
 _VALID_CATEGORIES = {value for value, _ in CHAT_CATEGORIES}
+
+
+_TOOL_VALIDATORS = {
+    tool['function']['name']: Draft202012Validator(tool['function']['parameters'])
+    for tool in TOOLS_SCHEMA
+}
+
+
+def _completed_message(response, *, allow_tools=False):
+    if not response.choices:
+        raise AIResponseParseError('모델 응답에 선택지가 없습니다.')
+    choice = response.choices[0]
+    msg = choice.message
+    if allow_tools and choice.finish_reason == 'tool_calls' and msg.tool_calls:
+        return msg
+    if choice.finish_reason != 'stop' or msg.tool_calls:
+        raise AIResponseParseError('모델 응답이 정상적으로 완료되지 않았습니다.')
+    if not isinstance(msg.content, str) or not msg.content.strip():
+        raise AIResponseParseError('모델 응답 본문이 비었습니다.')
+    return msg
+
+
+def _run_model_tool(user, name, raw_arguments):
+    validator = _TOOL_VALIDATORS.get(name)
+    if validator is None:
+        return {'error': 'Unknown tool. Choose one of the provided functions.'}
+    try:
+        arguments = json.loads(raw_arguments)
+    except (ValueError, TypeError):
+        return {'error': 'Invalid JSON. Send the arguments as a complete JSON object.'}
+    error = next(validator.iter_errors(arguments), None)
+    if error is not None:
+        return {'error': f'Invalid arguments at {error.json_path}: {error.message}'}
+    return dispatch_tool_call(user, name, arguments)
 
 
 def classify_and_title(first_user_message: str) -> tuple[str, str]:
@@ -43,19 +78,18 @@ def classify_and_title(first_user_message: str) -> tuple[str, str]:
     except Exception as e:
         raise AIClientError(f'OpenAI 호출 실패 (classify_and_title): {e}') from e
 
-    raw = (response.choices[0].message.content or '').strip()
-    if not raw:
-        raise AIResponseParseError('classify_and_title: 빈 응답')
-
+    raw = _completed_message(response).content
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
-        raise AIResponseParseError(
-            f'classify_and_title: JSON 파싱 실패: {e}. 응답 앞부분: {raw[:200]!r}'
-        ) from e
+        raise AIResponseParseError('분류 응답의 JSON 형식이 잘못됐습니다.') from e
+    if not isinstance(data, dict):
+        raise AIResponseParseError('분류 응답은 JSON 객체여야 합니다.')
 
-    title = (data.get('title') or '').strip()[:100]
-    category = (data.get('category') or '기타').strip()
+    title = data.get('title')
+    title = title.strip()[:100] if isinstance(title, str) else ''
+    category = data.get('category')
+    category = category.strip() if isinstance(category, str) else '기타'
     if category not in _VALID_CATEGORIES:
         category = '기타'
     return title, category
@@ -109,22 +143,18 @@ def generate_assistant_reply(
         except Exception as e:
             raise AIClientError(f'OpenAI 호출 실패 (generate_assistant_reply): {e}') from e
 
-        msg = response.choices[0].message
+        msg = _completed_message(response, allow_tools=True)
         tool_calls = getattr(msg, 'tool_calls', None) or []
 
         if not tool_calls:
             # 일반 응답 — tool 안 부름. 최종 자연어 응답으로 반환.
-            return (msg.content or '').strip(), refs
+            return msg.content.strip(), refs
 
         # tool calls 있음 → assistant tool_call 메시지 + 각 tool 결과를 history에 append
         api_messages.append(_assistant_tool_call_message(msg, tool_calls))
         for call in tool_calls:
             name = call.function.name
-            try:
-                arguments = json.loads(call.function.arguments or '{}')
-            except json.JSONDecodeError:
-                arguments = {}
-            result = dispatch_tool_call(user, name, arguments)
+            result = _run_model_tool(user, name, call.function.arguments)
             _accumulate_refs(name, result, refs, seen)
             api_messages.append({
                 'role': 'tool',
@@ -147,7 +177,7 @@ def generate_assistant_reply(
         )
     except Exception as e:
         raise AIClientError(f'OpenAI 호출 실패 (final answer): {e}') from e
-    return (response.choices[0].message.content or '').strip(), refs
+    return _completed_message(response).content.strip(), refs
 
 
 # tool name → referenced_items 페이로드의 'type' 매핑.
@@ -198,7 +228,7 @@ def _assistant_tool_call_message(msg, tool_calls) -> dict:
                 'type': 'function',
                 'function': {
                     'name': c.function.name,
-                    'arguments': c.function.arguments or '{}',
+                    'arguments': c.function.arguments,
                 },
             }
             for c in tool_calls
