@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from notices.ai.client import AIClientError
 
 from .models import ChatMessage, ChatRoom
-from .tests import make_user, messages_url
+from .tests import _mock_text_response, make_user, messages_url
 
 
 class RetryMessageTests(TransactionTestCase):
@@ -21,6 +21,27 @@ class RetryMessageTests(TransactionTestCase):
 
     def retry(self, pk):
         return self.client.post(f'{messages_url(self.room.pk)}{pk}/retry/')
+
+    @patch('chat.services.get_client')
+    def test_retry_preserves_category_when_title_was_invalid(self, get_client):
+        create = get_client.return_value.chat.completions.create
+        create.side_effect = [
+            _mock_text_response('{"title":17,"category":"공지"}'),
+            _mock_text_response(''),
+            _mock_text_response('{"markdown":"접수 안내입니다."}'),
+        ]
+        failed = self.client.post(messages_url(self.room.pk), {'content': '공지 알려줘'}, format='json')
+        self.assertEqual(failed.status_code, 503)
+        self.room.refresh_from_db()
+        self.assertEqual((self.room.title, self.room.category), ('', '공지'))
+
+        retried = self.retry(failed.data['message_id'])
+        self.assertEqual(retried.status_code, 201)
+        self.assertEqual(retried.data['content'], '접수 안내입니다.')
+        self.room.refresh_from_db()
+        self.assertEqual((self.room.title, self.room.category), ('', '공지'))
+        self.assertEqual(create.call_count, 3)
+        self.assertIn('tools', create.call_args.kwargs)
 
     @patch('chat.queue.classify_and_title', return_value=('첨부 질문', '공지'))
     @patch('chat.queue.generate_assistant_reply')

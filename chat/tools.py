@@ -62,6 +62,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'target_year': {
                         'type': 'integer',
@@ -91,6 +92,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'target_year': {
                         'type': 'integer',
@@ -147,7 +149,7 @@ TOOLS_SCHEMA = [
                 '"졸업까지 얼마나 남았어?" 처럼 입학~졸업희망일 사이 경과 비율을 묻는 질문에서만 호출. '
                 '학점 이수 현황(전공 몇 학점 등)은 이 tool이 아니라 get_completion_status를 쓴다.'
             ),
-            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+            'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},
         },
     },
     {
@@ -162,7 +164,7 @@ TOOLS_SCHEMA = [
                 '"필수전공 다 들었나" 류 질문에서 호출. '
                 '날짜 기준 진척도(%)는 get_graduation_progress로 별도.'
             ),
-            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+            'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},
         },
     },
     {
@@ -178,7 +180,7 @@ TOOLS_SCHEMA = [
                 '이건 실제로 들은 과목 "목록"이다. '
                 '(현재 수강 중인 과목은 이 tool 범위 밖이다.)'
             ),
-            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+            'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},
         },
     },
     {
@@ -195,6 +197,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'query': {
                         'type': 'string',
@@ -228,6 +231,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'topic': {
                         'type': 'string',
@@ -251,6 +255,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'query': {
                         'type': 'string',
@@ -275,6 +280,7 @@ TOOLS_SCHEMA = [
             ),
             'parameters': {
                 'type': 'object',
+                'additionalProperties': False,
                 'properties': {
                     'query': {
                         'type': 'string',

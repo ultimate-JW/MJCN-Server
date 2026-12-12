@@ -503,9 +503,9 @@ class SendMessageWithUserContextTests(TestCase):
 from types import SimpleNamespace  # noqa: E402
 
 
-def _mock_text_response(content: str):
+def _mock_text_response(content: str, finish_reason='stop'):
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=None))]
+        choices=[SimpleNamespace(finish_reason=finish_reason, message=SimpleNamespace(content=content, tool_calls=None))]
     )
 
 
@@ -515,7 +515,7 @@ def _mock_tool_call_response(name: str, arguments: str = '{}', call_id: str = 'c
     fn.name = name  # SimpleNamespace 생성자에서 name이 Mock의 reserved와 충돌해 직접 set
     call = SimpleNamespace(id=call_id, type='function', function=fn)
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content='', tool_calls=[call]))]
+        choices=[SimpleNamespace(finish_reason='tool_calls', message=SimpleNamespace(content='', tool_calls=[call]))]
     )
 
 
@@ -531,6 +531,74 @@ class ChatToolCallingTests(TestCase):
         ChatMessage.objects.create(room=self.room, role='assistant', content='prev_a')
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+
+    @patch('chat.services.get_client')
+    def test_invalid_classification_fields_use_defaults(self, get_client):
+        create = get_client.return_value.chat.completions.create
+        for raw, title, category in [
+            ('{"title": 17, "category": "공지"}', '', '공지'),
+            ('{"title": "학사", "category": []}', '학사', '기타'),
+            ('[]', '', '기타'),
+        ]:
+            with self.subTest(raw=raw):
+                room = ChatRoom.objects.create(user=self.user)
+                create.reset_mock()
+                create.side_effect = [_mock_text_response(raw), _mock_text_response('답변')]
+                sent = self.client.post(messages_url(room.pk), {'content': '질문'}, format='json')
+                self.assertEqual(sent.status_code, 201)
+                room.refresh_from_db()
+                self.assertEqual((room.title, room.category), (title, category))
+                self.assertEqual(create.call_count, 2)
+
+    @patch('chat.services.dispatch_tool_call')
+    @patch('chat.services.get_client')
+    def test_only_corrected_tool_call_executes(self, get_client, dispatch):
+        dispatch.return_value = {'results': [{'title': '장학 안내', 'url': 'https://example.org/notice'}]}
+        create = get_client.return_value.chat.completions.create
+        create.side_effect = [
+            _mock_tool_call_response_multi([
+                ('search_notices', '{"query":', 'truncated'),
+                ('search_notices', '{}', 'missing'),
+                ('search_notices', '{"query":123}', 'wrong_type'),
+                ('search_notices', '[]', 'array'),
+                ('unknown_tool', '{}', 'unknown'),
+            ]),
+            _mock_tool_call_response('search_notices', '{"query":"장학금"}', 'corrected'),
+            _mock_text_response('장학 안내입니다.'),
+        ]
+        sent = self.client.post(messages_url(self.room.pk), {'content': '장학금 찾아줘'}, format='json')
+        self.assertEqual(sent.status_code, 201)
+        dispatch.assert_called_once_with(self.user, 'search_notices', {'query': '장학금'})
+        errors = [m['tool_call_id'] for m in create.call_args.kwargs['messages']
+                  if m['role'] == 'tool' and 'error' in m['content']]
+        self.assertEqual(errors, ['truncated', 'missing', 'wrong_type', 'array', 'unknown'])
+        self.assertEqual([r['title'] for r in sent.data['referenced_items']], ['장학 안내'])
+
+    @patch('chat.services.get_client')
+    def test_unusable_answer_retries_same_message(self, get_client):
+        tool = _mock_tool_call_response('unknown_tool')
+        for responses in [
+            [_mock_text_response('  ')],
+            [_mock_text_response('{"markdown":""}')],
+            [_mock_text_response('잘린 답변', 'length')],
+            [tool, tool, tool, _mock_text_response('잘린 최종 답변', 'length')],
+        ]:
+            with self.subTest(responses=responses):
+                create = get_client.return_value.chat.completions.create
+                create.side_effect = [*responses, _mock_text_response('완료')]
+                url = messages_url(self.room.pk)
+                before = self.room.messages.count()
+                failed = self.client.post(url, {'content': '질문'}, format='json')
+                self.assertEqual(failed.status_code, 503)
+                question = self.room.messages.get(pk=failed.data['message_id'])
+                self.assertEqual(question.queue_status, 'failed')
+                self.assertIsNone(question.reply_id)
+                self.assertEqual(self.room.messages.count(), before + 1)
+                retried = self.client.post(f'{url}{question.pk}/retry/')
+                self.assertEqual(retried.status_code, 201)
+                question.refresh_from_db()
+                self.assertEqual(question.reply_id, retried.data['id'])
+                self.assertEqual(self.room.messages.count(), before + 2)
 
     @patch('chat.services.get_client')
     def test_normal_question_does_not_call_tools(self, mock_get_client):
@@ -1178,7 +1246,7 @@ def _mock_tool_call_response_multi(calls: list[tuple[str, str, str]]):
         fn.name = name
         fns.append(SimpleNamespace(id=cid, type='function', function=fn))
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content='', tool_calls=fns))]
+        choices=[SimpleNamespace(finish_reason='tool_calls', message=SimpleNamespace(content='', tool_calls=fns))]
     )
 
 
@@ -1309,6 +1377,7 @@ class ChatMessageReferencedItemsTests(TestCase):
     ))
     def test_invalid_card_uses_readable_text(self, _generate):
         sent = self.client.post(messages_url(self.room.pk), {'content': '질문'}, format='json')
+        self.assertEqual(sent.status_code, 201)
         self.assertEqual(sent.data['blocks'], [
             {'type': 'text', 'markdown': '안내'},
             {'type': 'sources', 'items': [{
