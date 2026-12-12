@@ -1015,6 +1015,23 @@ PendingSignup row는 `code_expires_at` 경과 후에도 자동 삭제되지 않�
 - AI API 호출 → 응답 저장 → JSON 응답 반환
 - AI가 `search_notices` / `search_information` tool을 호출하면 그 결과의 `title`·`url`을 `ChatMessage.referenced_items`에 snapshot으로 같이 적재 — 프론트는 markdown 파싱 없이 카드 UI 렌더에 그대로 사용
 
+같은 방에서 답변 생성 중 들어온 메시지는 DB에 대기시킨다. 바로 완료되면 기존처럼 HTTP 201과 assistant 메시지를 반환한다. 대기 접수 시 HTTP 202와 user 메시지를 반환한다. 앱은 채팅방 상세를 다시 조회해 해당 메시지의 `queue_status`(queued / processing / answered / failed)와 `reply_id`를 확인한다. 기존 메시지에는 두 필드가 null일 수 있다.
+
+**Android·iOS 프론트팀이 B02 입력창의 기존 전송 버튼을 구현한다.** 앱은 입력 상태에 따라 버튼을 활성화하고 호출할 API를 선택한다. 서버는 질문의 처리 상태와 답변 ID를 제공한다. [B02 입력창 전송 버튼](chat-block-ui-design.md#b02-입력창-전송-버튼)
+
+| 현재 방의 입력 상태 | 전송 버튼 동작 |
+|---|---|
+| 새 질문을 작성함 | `POST /api/v1/chat/rooms/{room_id}/messages/`에 새 `content`와 선택한 첨부를 보낸다. 실패했던 질문과 같은 문장이어도 새 메시지로 저장한다. |
+| 새 첨부만 선택하고 질문을 작성하지 않음 | 일반 전송에 필요한 질문을 입력할 때까지 버튼을 비활성화한다. |
+| 새 텍스트와 새 첨부가 없고 마지막 사용자 메시지가 `failed` | 전송 버튼을 활성화한다. 해당 메시지 ID로 `POST /api/v1/chat/rooms/{room_id}/messages/{message_id}/retry/`를 본문 없이 호출해 기존 질문과 첨부를 재사용한다. |
+| 새 입력이 없고 마지막 사용자 메시지가 대기·처리·완료 상태이거나 질문이 없음 | 전송 버튼을 비활성화한다. |
+
+전송이 503으로 끝나면 응답의 `message_id`로 해당 질문을 실패 상태로 표시한다. 방을 다시 열면 `GET /api/v1/chat/rooms/{room_id}/`의 `messages`에서 가장 최근의 `role=user` 항목을 확인한다. 그 항목의 `queue_status`가 `failed`일 때만 해당 `id`를 재시도 대상으로 사용한다. 재시도를 누른 직후에는 중복 탭을 막는다. 200·201은 같은 질문에 연결된 답변으로 표시하고, 202는 방 상세에서 처리 상태를 다시 확인한다.
+
+현재 턴에 도구 호출 기회가 남으면 도구 실행 직후 그 시점까지 도착한 대기 메시지를 순서대로 모델에 전달한다. 이때 여러 질문이 같은 답변 ID를 공유한다. 최종 답변 생성 중이거나 도구 호출 한도에 도달한 후 들어온 메시지는 다음 턴에서 처리한다. 한 턴의 생성이 실패하면 그 턴에서 처리하던 질문은 failed가 되고 아직 읽지 않은 질문은 대기열에 남는다.
+
+웹 서버와 같은 DB·모델 설정으로 `python manage.py migrate`를 적용하고, **대기 메시지 워커** `python manage.py process_chat_queue`를 별도 프로세스로 상시 실행한다. `--once`는 현재 처리 가능한 대기열을 비우고 종료한다. 비정상 종료 후 15분간 처리 권한이 갱신되지 않은 턴은 워커가 다시 선점한다.
+
 #### 5.2.4 첨부파일 전송
 
 - 이미지, 동영상, 파일 첨부 가능
@@ -1926,8 +1943,9 @@ score = 콘텐츠 태그 토큰과 하나라도 겹치는 사용자 관심사의
 | POST | `/api/v1/chat/rooms/` | O | 새 채팅방 생성 |
 | GET | `/api/v1/chat/rooms/<id>/` | O | 채팅방 상세 (메시지 히스토리) |
 | DELETE | `/api/v1/chat/rooms/<id>/` | O | 채팅방 삭제 |
-| POST | `/api/v1/chat/rooms/<id>/messages/` | O | 메시지 전송 + AI 응답 |
+| POST | `/api/v1/chat/rooms/<id>/messages/` | O | 메시지 전송 — 완료 시 201(답변), 대기 시 202(사용자 메시지). 상태 조회는 5.2.3 참고 |
 | POST | `/api/v1/chat/rooms/<id>/messages/` | O | 첨부파일 전송 (multipart) |
+| POST | `/api/v1/chat/rooms/<id>/messages/<message_id>/retry/` | O | 저장된 사용자 메시지의 답변 재시도 (본문 없음) |
 
 ### 6.6 수강/졸업 관리 (courses)
 

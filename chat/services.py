@@ -62,7 +62,7 @@ def classify_and_title(first_user_message: str) -> tuple[str, str]:
 
 
 def generate_assistant_reply(
-    user, history: Iterable[ChatMessage],
+    user, history: Iterable[ChatMessage], *, take_queued_messages=None,
 ) -> tuple[str, list[dict]]:
     """대화 히스토리 + 사용자 컨텍스트 + tool calling으로 assistant 응답 생성 (spec 5.2).
 
@@ -97,7 +97,7 @@ def generate_assistant_reply(
     refs: list[dict] = []
     seen: set[tuple[str, str]] = set()
 
-    for _ in range(_MAX_TOOL_ROUNDS):
+    for round_index in range(_MAX_TOOL_ROUNDS):
         try:
             response = client.chat.completions.create(
                 model=settings.OPENAI_MODEL,
@@ -131,6 +131,11 @@ def generate_assistant_reply(
                 'tool_call_id': call.id,
                 'content': serialize_tool_result(result),
             })
+
+        # 모든 tool_call_id에 결과를 붙인 다음, 다음 모델 호출에 후속 지시를 전달한다.
+        if take_queued_messages and round_index + 1 < _MAX_TOOL_ROUNDS:
+            for message in take_queued_messages():
+                api_messages.append({'role': 'user', 'content': message.content})
 
     # _MAX_TOOL_ROUNDS 초과 — 마지막으로 tool 없이 한 번 더 호출해 자연어 응답 강제
     try:

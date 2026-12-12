@@ -27,6 +27,11 @@ def classify_attachment(filename: str) -> str | None:
     return ATTACHMENT_EXTENSIONS.get(ext.lower())
 
 
+class ChatGenerationErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    message_id = serializers.IntegerField(help_text='답변 생성에 실패한 사용자 메시지 ID')
+
+
 class ChatMessageCreateSerializer(serializers.Serializer):
     """메시지 전송 요청 body (spec 6.5 POST /rooms/<id>/messages/).
 
@@ -62,6 +67,7 @@ class ChatAttachmentSerializer(serializers.ModelSerializer):
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
+    reply_id = serializers.IntegerField(read_only=True, allow_null=True, help_text='이 질문을 처리한 assistant 메시지 ID')
     schema_version = serializers.IntegerField(
         read_only=True, allow_null=True, help_text='새 assistant 메시지는 1, 사용자·기존 메시지는 null.',
     )
@@ -73,7 +79,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChatMessage
-        fields = ['id', 'role', 'content', 'schema_version', 'blocks', 'referenced_items', 'created_at', 'attachments']
+        fields = ['id', 'role', 'content', 'queue_status', 'reply_id', 'schema_version', 'blocks', 'referenced_items', 'created_at', 'attachments']
         read_only_fields = fields
 
 
