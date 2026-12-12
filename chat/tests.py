@@ -787,6 +787,20 @@ class SearchNoticesDispatcherTests(TestCase):
         self.assertEqual(out['results'][0]['title'], '2026 국가장학금 신청 안내')
         self.assertEqual(out['results'][0]['url'], 'https://example.com/n1')
 
+    def test_제목_태그_본문_단독_일치(self):
+        ids = []
+        for i, fields in enumerate([
+            {'title': '멘토링 모집'},
+            {'title': '학생 지원 사업', 'tags': ['멘토링']},
+            {'title': '신입생 프로그램', 'content': '멘토링 신청을 받습니다.'},
+        ]):
+            notice = _Notice.objects.create(source='general', published_at=self.now,
+                                            url=f'https://example.com/mentor/{i}', **fields)
+            ids.append(notice.pk)
+
+        out = dispatch_tool_call(None, 'search_notices', {'query': '멘토링'})
+        self.assertCountEqual([item['id'] for item in out['results']], ids)
+
     def test_multi_token_query(self):
         out = dispatch_tool_call(None, 'search_notices', {'query': '수강신청 일정'})
         self.assertGreaterEqual(out['count'], 1)
@@ -837,6 +851,29 @@ class SearchInformationDispatcherTests(TestCase):
         titles = [r['title'] for r in out['results']]
         self.assertIn('2026 디자인 공모전', titles)
         self.assertNotIn('지나간 공모전', titles)
+
+    def test_복합_카테고리에만_있는_키워드(self):
+        _Information.objects.create(source_id='category-only', title='청년 아이디어 대회',
+                                    categories=['영상/사진'])
+        out = dispatch_tool_call(None, 'search_information', {'query': '사진'})
+        self.assertEqual([item['title'] for item in out['results']], ['청년 아이디어 대회'])
+
+    def test_키워드와_최신목록에_같은_모집조건_적용(self):
+        from datetime import timedelta
+        today = _tz.localdate()
+        for title, active, deadline in [
+            ('기획 오늘마감', True, today),
+            ('기획 상시모집', True, None),
+            ('기획 비활성', False, None),
+            ('기획 마감됨', True, today - timedelta(days=1)),
+        ]:
+            _Information.objects.create(title=title, source_id=title, is_active=active, end_date=deadline)
+        for query in ('기획', ''):
+            with self.subTest(query=query):
+                out = dispatch_tool_call(None, 'search_information', {'query': query})
+                titles = {item['title'] for item in out['results']}
+                self.assertTrue({'기획 오늘마감', '기획 상시모집'} <= titles)
+                self.assertTrue({'기획 비활성', '기획 마감됨'}.isdisjoint(titles))
 
     def test_expired_excluded(self):
         out = dispatch_tool_call(None, 'search_information', {'query': '공모전'})

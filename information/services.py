@@ -35,14 +35,19 @@ def _deadline_key(item):
     return item.dday if item.dday is not None else _FAR
 
 
+def open_information(today=None):
+    """오늘 마감 및 마감일 미정 항목을 포함한 모집 중 대외활동."""
+    return Information.objects.filter(is_active=True).filter(
+        Q(end_date__isnull=True) | Q(end_date__gte=today or timezone.localdate())
+    )
+
+
 def build_contest_guide(user) -> dict:
     """공모전 테마 상세 응답 한 벌 조립."""
     today = timezone.localdate()
 
     # 후보: 모집 중(활성 + 마감 안 지남) 공모전
-    qs = Information.objects.filter(is_active=True).filter(
-        Q(end_date__isnull=True) | Q(end_date__gte=today)
-    )
+    qs = open_information(today)
     candidates = [c for c in qs if '공모전' in (c.categories or [])]
 
     # 각 후보에 매칭 관심사 / 점수 / dday 부여 (매칭 텍스트 = title + organizer)
