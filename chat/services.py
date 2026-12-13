@@ -119,7 +119,7 @@ def generate_assistant_reply(
                 {type, title, url} snapshot. 공지 PK가 확인되면 id도 포함한다.
                 프론트는 이걸 카드 UI에 그대로 사용 (#147).
     """
-    system_parts = [prompts.CHAT_SYSTEM, BLOCK_PROMPT]
+    system_parts = [prompts.CHAT_SYSTEM, BLOCK_PROMPT, prompts.build_today_context()]
     user_context = prompts.build_user_context(user)
     if user_context:
         system_parts.append(user_context)

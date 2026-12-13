@@ -5,6 +5,10 @@
 - build_user_context: 사용자 프로필을 system prompt 앞에 붙일 한 줄 prefix로 포맷
 """
 
+import datetime
+
+from django.utils import timezone
+
 from accounts.semesters import ProfileSemester
 
 from .categories import (
@@ -34,7 +38,8 @@ def build_user_context(user) -> str:
 
     major = (getattr(user, 'major', None) or '').strip()
     if major:
-        parts.append(f'{major} 전공')
+        # 프로필 전공명이 이미 '…전공'이면 다시 붙이지 않는다 (예: 컴퓨터공학전공)
+        parts.append(major if major.endswith('전공') else f'{major} 전공')
 
     grade = getattr(user, 'grade', None)
     semester = getattr(user, 'semester', None)
@@ -71,6 +76,15 @@ def build_user_context(user) -> str:
     if not parts:
         return ''
     return f'[사용자 정보] {" / ".join(parts)}'
+
+_WEEKDAYS = '월화수목금토일'
+
+
+def build_today_context(today: datetime.date | None = None) -> str:
+    """오늘 날짜 한 줄 — '이번 주 마감', '마감 지난 것 제외' 같은 질문의 기준일."""
+    today = today or timezone.localdate()
+    return f'[오늘] {today.isoformat()} ({_WEEKDAYS[today.weekday()]}요일)'
+
 
 # 카테고리 목록은 chat.categories 단일 출처에서 파생 (#220 #10) — 모델 choices와 동기화 보장.
 # JSON 예시의 중괄호 때문에 f-string 대신 문자열 결합으로 조립한다.

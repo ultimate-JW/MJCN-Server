@@ -457,6 +457,23 @@ class BuildUserContextTests(TestCase):
         self.assertIn('클라우드', ctx)      # category 비어도 custom_text만으로 포함
 
 
+class TodayAndMajorContextTests(TestCase):
+    """오늘 날짜 줄과 전공명 표기"""
+
+    def test_today_context(self):
+        import datetime
+        from .prompts import build_today_context
+        self.assertEqual(build_today_context(datetime.date(2026, 12, 13)), '[오늘] 2026-12-13 (일요일)')
+
+    def test_전공으로_끝나는_전공명은_전공을_다시_붙이지_않는다(self):
+        user = User.objects.create_user(email='mj@mju.ac.kr', password='Test1234@')
+        user.major = '컴퓨터공학전공'
+        user.save()
+        ctx = build_user_context(user)
+        self.assertIn('컴퓨터공학전공', ctx)
+        self.assertNotIn('전공 전공', ctx)
+
+
 class SendMessageWithUserContextTests(TestCase):
     """POST messages 시 system prompt에 user prefix가 들어가는지 검증 (Step 1)."""
 
@@ -494,6 +511,7 @@ class SendMessageWithUserContextTests(TestCase):
         # CHAT_SYSTEM + user context가 합쳐져 있어야 함
         self.assertIn('띵똥이', system_msg['content'])  # CHAT_SYSTEM 표식
         self.assertIn('[사용자 정보]', system_msg['content'])
+        self.assertIn('[오늘] ', system_msg['content'])
         self.assertIn('홍길동', system_msg['content'])
         self.assertIn('컴퓨터공학', system_msg['content'])
         self.assertIn('3학년 1학기', system_msg['content'])
