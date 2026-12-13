@@ -475,7 +475,7 @@ class CurriculumRecommendView(APIView):
       - max_credits        : int, 학기당 학점 상한 베이스 (기본 18)
       - category_weights   : {카테고리: float}, 카테고리 가중치 배수 (기본 모두 1.0)
       - interest_weight    : float, 관심사 매칭 가중치 배수 (기본 1.0)
-      - include_summer     : bool, 하계 계절학기(semester_open=3) 포함 (기본 false)
+      - include_summer     : bool, 추천 기간의 정규학기 사이에 하계(semester_open=3) 포함. 8월 졸업 직전 하계는 제외 (기본 false)
       - include_winter     : bool, 동계 계절학기(semester_open=4) 포함 (기본 false)
       - num_plans          : int, 변형 plan 개수 2~5 (기본 3)
 
