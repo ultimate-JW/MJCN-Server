@@ -139,6 +139,15 @@ TOOLS_SCHEMA = [
                         'items': {'type': 'string', 'enum': ['월', '화', '수', '목', '금']},
                         'description': '아예 수업을 넣지 않을 요일. "월요일엔 수업 싫어" → ["월"].',
                     },
+                    'course_codes': {
+                        'type': 'array',
+                        'items': {'type': 'string'},
+                        'maxItems': 10,
+                        'description': (
+                            '사용자가 직접 고른 과목의 학수번호. 메시지에 "과목명(학수번호)" 형태로 과목이 '
+                            '나열돼 있으면 괄호 안 학수번호만 그대로 넣는다. 지정하면 이 과목들 안에서만 조합한다.'
+                        ),
+                    },
                 },
                 'required': [],
             },
@@ -423,7 +432,10 @@ def _get_timetable_recommendations(user, args: dict[str, Any]) -> dict[str, Any]
     # 챗에서 받은 값은 DB에 저장하지 않음 (응답 1회용 override).
     payload = {k: args[k] for k in _TIMETABLE_PREF_KEYS if k in args}
 
-    result = recommend_timetables(user, target_year, target_semester, payload)
+    course_codes = [c.strip() for c in args.get('course_codes') or [] if isinstance(c, str) and c.strip()]
+    result = recommend_timetables(
+        user, target_year, target_semester, payload, course_codes=course_codes or None,
+    )
     plans = result.get('plans', [])
 
     note = (
@@ -448,6 +460,12 @@ def _get_timetable_recommendations(user, args: dict[str, Any]) -> dict[str, Any]
     elif engine_note == 'low_diversity_pool':
         note += ' 단, 서로 충분히 다른 조합이 부족해 3개 미만만 나왔다. 있는 만큼만 안내할 것.'
 
+    if course_codes:
+        note += (
+            ' 사용자가 고른 과목(selected_course_codes) 안에서만 조합했다. 학점 상한이나 시간 충돌로 '
+            '빠진 과목이 있으면 plan마다 어떤 과목이 빠졌는지 짧게 알릴 것.'
+        )
+
     # fallback 학기면 requested(다음 학기) vs target(대체 학기)을 반드시 구분 안내 (#205, #7 helper).
     if is_fallback_term:
         note += _fallback_term_note(
@@ -463,6 +481,7 @@ def _get_timetable_recommendations(user, args: dict[str, Any]) -> dict[str, Any]
         'target_year': target_year,
         'target_semester': target_semester,
         'fallback_term': is_fallback_term,
+        'selected_course_codes': course_codes,
         'plan_count': len(plans),
         'engine_note': engine_note,
         'note': note,
@@ -929,7 +948,9 @@ def _search_notices(args: dict[str, Any]) -> dict[str, Any]:
 
 def _information_to_payload(info: Information) -> dict[str, Any]:
     return {
+        'id': info.pk,
         'title': info.title,
+        'organizer': info.organizer or '',
         'url': getattr(info, 'url', '') or '',
         'categories': list(info.categories or []),
         'end_date': info.end_date.isoformat() if info.end_date else None,
@@ -970,7 +991,7 @@ def _search_information(args: dict[str, Any]) -> dict[str, Any]:
 
     candidates = (
         open_information().filter(matches)
-        .only('title', 'categories', 'end_date', 'url')
+        .only('title', 'categories', 'end_date', 'url', 'organizer')
         .order_by(F('end_date').asc(nulls_last=True), '-pk')
     )
     scored = (

@@ -104,4 +104,18 @@ B01은 저장된 공지의 AI 요약과 핵심 정리를 읽는 화면이다. B0
 - B02 예시에서 답변 문단, 항목 세 개짜리 카드, ‘참고한 소식 2’와 출처 두 건이 순서대로 보인다. 첫 출처는 공지 상세, 두 번째는 저장된 URL을 연다. 같은 대화를 다시 열어도 순서와 내용이 같다.
 - 알려진 블록 사이에 모르는 블록을 넣어 다른 블록이 계속 표시되는지 확인한다. 모든 블록을 표시할 수 없는 사례와 블록 도입 전 메시지에서는 본문과 기존 출처를 확인한다.
 
-B03 과목 선택과 시간표 제출, B04 공모전 순위, 추천 칩과 SSE 스트리밍은 후속 설계에서 다룬다. 버전 1은 완성된 읽기형 답변을 한 번에 반환하는 계약이다.
+## B02 확장 블록 · 과목 선택, 대외활동 순위, 추천 질문
+
+`schema_version`은 1을 유지하고 블록 종류만 추가한다. 새 블록에는 `fallback_text`가 있고 `content`에도 같은 목록이 남으므로 블록을 모르는 앱은 본문으로 읽는다. 모델은 `markdown`·`card`·`suggestions`만 만들고, 아래 목록 카드는 **서버가 도구 실행 결과로 조립**한다(ID·링크를 모델이 만들지 않는다).
+
+| type | 만드는 곳 | 데이터 | 앱 동작 |
+|---|---|---|---|
+| `course_select` | `get_next_semester_courses` 결과 | `title`, `max_select`(10), `submit_label`, `term{year,semester}`(선택), `items[]{course_code, name, category, credits?, reasons[], section_count, schedule}` | [B03](https://www.figma.com/design/3MjNNuKo5Rps4doVqC7mge/neo-mjcn?node-id=3-11989) 체크 행. 과목 단위로 최대 `max_select`개 선택 → 버튼을 누르면 `과목명(학수번호), 과목명(학수번호) 과목으로 시간표 짜줘`를 일반 메시지로 전송한다. 전송 후 카드는 잠그고 보낸 과목만 체크 상태로 표시한다. 방을 다시 열면 카드 다음 사용자 메시지의 학수번호로 선택 상태를 복원한다. |
+| `contest_list` | `search_information` 결과 | `title`, `items[]{rank, id?, title, organizer, categories[], end_date, url}` | [B04](https://www.figma.com/design/3MjNNuKo5Rps4doVqC7mge/neo-mjcn?node-id=3-12028) 순위 카드. 카드를 누르면 `id`로 앱 내 대외활동 상세, ‘신청 사이트 열기’는 `url`. D-day는 앱이 `end_date`로 계산한다. |
+| `suggestions` | 모델 | `items[]{label, prompt}` 최대 3개 | 답변 아래 칩. 누르면 `prompt`를 입력창에 채운다(바로 전송하지 않음). |
+
+- 대외활동은 `contest_list`가 대신하므로 `sources`에는 교내 공지만 담는다. `referenced_items`는 이전과 같이 공지·대외활동을 모두 담는다.
+- 시간표 도구 `get_timetable_recommendations`는 `course_codes`(최대 10개)를 받아 그 과목들 안에서만 조합한다. 과목 선택 카드의 전송 메시지를 받으면 모델이 괄호 안 학수번호를 넣어 호출한다.
+- 블록 순서: `text` → `card` → `course_select` → `contest_list` → `sources` → `suggestions`.
+
+SSE 스트리밍은 후속 설계에서 다룬다. 버전 1은 완성된 답변을 한 번에 반환하는 계약이다.

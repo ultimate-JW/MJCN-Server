@@ -1,4 +1,9 @@
-"""B02 읽기형 블록과 이전 클라이언트용 본문을 같은 답변에서 만든다."""
+"""B02 읽기형 블록과 이전 클라이언트용 본문을 같은 답변에서 만든다.
+
+모델은 답변 문단(markdown)·요약 카드(card)·추천 질문(suggestions)만 만든다.
+과목 선택 카드(course_select)·대외활동 순위 카드(contest_list)·출처(sources)는
+서버가 도구 실행 결과(refs)로 조립한다 — ID·링크를 모델이 지어내지 않게 하기 위함.
+"""
 import json
 from typing import Annotated
 
@@ -10,14 +15,24 @@ from notices.ai.client import AIResponseParseError
 
 BLOCK_VERSION = 1
 CARD_TITLE = '주요 내용'
+COURSE_SELECT_TITLE = '다음 학기 추천 과목'
+COURSE_SELECT_SUBMIT = '선택한 과목으로 시간표 짜기'
+COURSE_SELECT_MAX = 10
+CONTEST_LIST_TITLE = '맞춤 대외활동'
+MAX_SUGGESTIONS = 3
+MAX_REASON_TAGS = 2
 BLOCK_PROMPT = """최종 답변은 JSON 객체로 반환하세요.
 markdown에는 사용자가 바로 읽을 답변 문단을 작성하세요.
 요약 항목이 있으면 card에 {"sections":[{"bullets":["항목"]}]}를
 넣으세요. 섹션에 heading을 추가할 수 있습니다. 요약 항목이 없으면 card를 생략하세요. 카드 제목은 서버가 붙입니다.
 검색 결과 예시의 제목과 목록은 card로 표현하고 markdown에 중복하지 마세요.
-markdown 안에는 굵게와 줄바꿈만 사용하세요. 출처 링크와 이동 액션은 서버가 추가합니다."""
+markdown 안에는 굵게와 줄바꿈만 사용하세요. 출처 링크와 이동 액션은 서버가 추가합니다.
+get_next_semester_courses 결과의 과목 목록은 앱이 선택 카드로, search_information 결과 목록은 앱이 순위 카드로 보여줍니다.
+이 두 목록은 markdown과 card에 하나씩 나열하지 말고, 현재 상황 브리핑과 눈여겨볼 항목 2~3개의 이유만 문장으로 쓰세요.
+suggestions에는 사용자가 이어서 물어볼 만한 짧은 질문을 최대 3개 넣으세요 (예: "전공필수만 다시 추천해줘"). 없으면 생략하세요."""
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
 class Section(BaseModel):
@@ -33,6 +48,71 @@ class Answer(BaseModel):
     model_config = ConfigDict(extra='forbid')
     markdown: NonEmptyText
     card: Card | None = None
+    suggestions: list[OnErrorOmit[ShortText]] | None = None
+
+
+def course_select_message(items: list[dict]) -> str:
+    """선택한 과목을 다시 보낼 때의 메시지 형식 — 앱(Android·iOS)과 같은 형식. 테스트·문서 기준."""
+    picked = ', '.join(f"{i['name']}({i['course_code']})" for i in items)
+    return f'{picked} 과목으로 시간표 짜줘'
+
+
+def _course_select_block(courses: list[dict]) -> dict | None:
+    if not courses:
+        return None
+    items = []
+    for c in courses:
+        item = {
+            'course_code': c['course_code'],
+            'name': c['name'],
+            'category': c.get('category') or '',
+            'reasons': list(c.get('reasons') or [])[:MAX_REASON_TAGS],
+            'section_count': c.get('section_count') or 0,
+            'schedule': c.get('schedule') or '',
+        }
+        if isinstance(c.get('credits'), int):
+            item['credits'] = c['credits']
+        items.append(item)
+    block = {
+        'type': 'course_select',
+        'title': COURSE_SELECT_TITLE,
+        'max_select': COURSE_SELECT_MAX,
+        'submit_label': COURSE_SELECT_SUBMIT,
+        'items': items,
+        'fallback_text': COURSE_SELECT_TITLE + '\n' + '\n'.join(
+            f"- {i['name']} ({i['course_code']})" for i in items
+        ),
+    }
+    first = courses[0]
+    if first.get('year') and first.get('semester'):
+        block['term'] = {'year': first['year'], 'semester': first['semester']}
+    return block
+
+
+def _contest_list_block(infos: list[dict]) -> dict | None:
+    if not infos:
+        return None
+    items = []
+    for rank, info in enumerate(infos, start=1):
+        item = {
+            'rank': rank,
+            'title': info['title'],
+            'organizer': info.get('organizer') or '',
+            'categories': list(info.get('categories') or []),
+            'end_date': info.get('end_date'),
+            'url': info['url'],
+        }
+        if 'id' in info:
+            item['id'] = info['id']
+        items.append(item)
+    return {
+        'type': 'contest_list',
+        'title': CONTEST_LIST_TITLE,
+        'items': items,
+        'fallback_text': CONTEST_LIST_TITLE + '\n' + '\n'.join(
+            f"{i['rank']}. {i['title']}" for i in items
+        ),
+    }
 
 
 def build_reply(raw, refs):
@@ -60,14 +140,28 @@ def build_reply(raw, refs):
                 lines.append(section.heading)
             lines.extend(f'- {item}' for item in section.bullets)
 
+    courses = [r for r in refs if r['type'] == 'course']
+    infos = [r for r in refs if r['type'] == 'information']
+    notices = [r for r in refs if r['type'] == 'notice']
+
+    # 목록 카드. 블록을 모르는 이전 클라이언트도 읽을 수 있게 content에 같은 목록을 남긴다
+    for block in (_course_select_block(courses), _contest_list_block(infos)):
+        if block:
+            blocks.append(block)
+            lines.append(block['fallback_text'])
+
+    # 대외활동은 순위 카드가 대신하므로 출처에는 교내 공지만 남긴다
     sources = []
-    for ref in refs:
-        is_notice = ref['type'] == 'notice'
-        if is_notice and 'id' in ref:
+    for ref in notices:
+        if 'id' in ref:
             action = {'type': 'navigate', 'screen': 'news_detail', 'id': ref['id']}
         else:
             action = {'type': 'open_url', 'url': ref['url']}
-        sources.append({'tag': '교내' if is_notice else '교외', 'title': ref['title'], 'action': action})
+        sources.append({'tag': '교내', 'title': ref['title'], 'action': action})
     if sources:
         blocks.append({'type': 'sources', 'items': sources})
+
+    suggestions = list(dict.fromkeys(answer.suggestions or []))[:MAX_SUGGESTIONS]
+    if suggestions:
+        blocks.append({'type': 'suggestions', 'items': [{'label': s, 'prompt': s} for s in suggestions]})
     return '\n'.join(lines), blocks

@@ -199,6 +199,9 @@ def _accumulate_refs(
     한 turn에서 같은 query로 두 번 호출되는 케이스 가드 — (type, url) 중복 dedup.
     {'error': '...'} 같은 dispatcher 실패 응답은 'results' 키가 없어 자연스럽게 skip.
     """
+    if tool_name == 'get_next_semester_courses':
+        _accumulate_course_refs(result, refs, seen)
+        return
     ref_type = _TOOL_REF_TYPE.get(tool_name)
     if ref_type is None:
         return
@@ -212,9 +215,63 @@ def _accumulate_refs(
             continue
         seen.add(key)
         ref = {'type': ref_type, 'title': title, 'url': url}
-        if ref_type == 'notice' and type(item.get('id')) is int and item['id'] > 0:
+        if type(item.get('id')) is int and item['id'] > 0:
             ref['id'] = item['id']
+        if ref_type == 'information':
+            # B04 순위 카드용 (값이 있을 때만 — 블록 조립에서 사용, referenced_items에는 저장 안 함)
+            for key in ('organizer', 'categories', 'end_date'):
+                if item.get(key):
+                    ref[key] = item[key]
         refs.append(ref)
+
+
+# 추천 이유 코드 → 과목 선택 카드 태그 (get_next_semester_courses note와 같은 의미)
+_COURSE_REASON_LABELS = {
+    'major_required': '전공필수',
+    'designated_required': '필수 교양',
+    'backlog_required': '밀린 필수',
+    'category_short': '부족 영역 보완',
+    'interest_match': '관심분야',
+    'grade_semester_match': '권장 학기',
+}
+
+
+def _schedule_summary(offering: dict) -> str:
+    """대표 분반 시간 한 줄 (예: '월 13:00 · 수 10:00'). 사이버강의는 '사이버강의'."""
+    if offering.get('is_online'):
+        return '사이버강의'
+    parts = []
+    for s in offering.get('schedules') or []:
+        day, start = s.get('day_of_week'), s.get('start_time')
+        if day and start:
+            parts.append(f'{day} {start[:5]}')
+    return ' · '.join(parts)
+
+
+def _accumulate_course_refs(result: dict, refs: list[dict], seen: set[tuple[str, str]]) -> None:
+    """get_next_semester_courses 결과 → 과목 선택 카드(course_select)용 항목. 서버가 확인한 과목만 담는다."""
+    year, semester = result.get('target_year'), result.get('target_semester')
+    for course in result.get('courses', []) or []:
+        code = (course.get('course_code') or '').strip()
+        name = (course.get('name') or '').strip()
+        if not code or not name or ('course', code) in seen:
+            continue
+        seen.add(('course', code))
+        offerings = course.get('offerings') or []
+        refs.append({
+            'type': 'course',
+            'course_code': code,
+            'name': name,
+            'category': course.get('category') or '',
+            'credits': course.get('credits'),
+            'reasons': [
+                _COURSE_REASON_LABELS[r] for r in course.get('reasons') or [] if r in _COURSE_REASON_LABELS
+            ],
+            'section_count': len(offerings),
+            'schedule': _schedule_summary(offerings[0]) if offerings else '',
+            'year': year,
+            'semester': semester,
+        })
 
 
 def _assistant_tool_call_message(msg, tool_calls) -> dict:
