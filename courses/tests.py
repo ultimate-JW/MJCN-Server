@@ -1,4 +1,5 @@
 from datetime import date, time
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -1232,6 +1233,9 @@ class CurriculumRecommendAPITests(APITestCase):
     )
 
     def setUp(self):
+        # 추천 시작 학기를 2027년 1학기로 고정한다.
+        clock = self.enterContext(patch('courses.services.date', wraps=date))
+        clock.today.return_value = date(2026, 12, 10)
         # 사용자: 2학년 2학기, 데이터테크놀로지전공 (graduation 2027.8)
         self.user = _make_user()
 
@@ -1268,6 +1272,9 @@ class CurriculumRecommendAPITests(APITestCase):
         _make_course(course_code='GEN1002', name='발표와토론', category='공통교양',
                      department='교양', major='교양',
                      year_open=1, semester_open=2, credits=2, tags=[])
+
+        _make_course(course_code='CSE3091', name='알고리즘심화특강', category='전공선택',
+                     year_open=3, semester_open=3, credits=2, tags=['IT/개발'])
 
     # ── 헬퍼 ──
     def _all_course_codes(self, plans):
@@ -1343,18 +1350,32 @@ class CurriculumRecommendAPITests(APITestCase):
                 self.assertNotIn('courses', sem)        # 옛 단일 배열 키 잔재 X
 
     def test_include_summer_토글(self):
-        """include_summer=True일 때만 하계(semester_open=3) 과목 등장 (#25)"""
-        _make_course(
-            course_code='CSE3091', name='알고리즘심화특강',
-            category='전공선택', year_open=3, semester_open=3,    # 하계
-            credits=2, tags=['IT/개발'],
-        )
-        # 토글 off → 등장 X
-        res_off = self._post(include_summer=False)
-        self.assertNotIn('CSE3091', self._all_course_codes(res_off.data['plans']))
-        # 토글 on → 등장 O
-        res_on = self._post(include_summer=True)
-        self.assertIn('CSE3091', self._all_course_codes(res_on.data['plans']))
+        # 2027년 1·2학기 사이의 하계학기를 검증한다.
+        self.user.graduation_year = 2028
+        self.user.graduation_month = 2
+        self.user.save(update_fields=['graduation_year', 'graduation_month'])
+        for include_summer in (False, True):
+            with self.subTest(include_summer=include_summer):
+                res = self._post(include_summer=include_summer)
+                self.assertEqual(res.status_code, status.HTTP_200_OK)
+                self.assertTrue(res.data['plans'])
+                for plan in res.data['plans']:
+                    summer_terms = [
+                        (sem['year'], [c['course_code'] for c in sem['major_elective']])
+                        for sem in plan['semesters'] if sem['semester'] == 3
+                    ]
+                    self.assertEqual(summer_terms, [(2027, ['CSE3091'])] if include_summer else [])
+
+    def test_8월_졸업_직전_하계는_추천에서_제외(self):
+        # 2027년 8월 졸업 예정. 마지막 정규학기는 2027년 1학기다.
+        res = self._post(include_summer=True)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        plans = res.data['plans']
+        self.assertTrue(plans)
+        for plan in plans:
+            terms = [(s['year'], s['semester']) for s in plan['semesters']]
+            self.assertEqual(terms, [(2027, 1)])
+        self.assertNotIn('CSE3091', self._all_course_codes(plans))
 
     def test_include_winter_토글(self):
         """include_winter=True일 때만 동계(semester_open=4) 과목 등장 (#25).
