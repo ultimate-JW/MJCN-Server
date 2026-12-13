@@ -60,13 +60,14 @@ def get_or_create_preference(user) -> UserPreference:
     return pref
 
 
-def recommend_timetables(user, year: int, semester: int, payload: dict) -> dict:
+def recommend_timetables(user, year: int, semester: int, payload: dict, course_codes=None) -> dict:
     """7-step 파이프라인 실행. spec 5.3.6 응답 본문 반환.
 
     Args:
         user: User instance
         year, semester: 학기 (caller 검증 책임 — view에서 None → 400 MISSING_YEAR_SEMESTER)
         payload: dict — year/semester 외 prefs override
+        course_codes: 사용자가 고른 과목의 학수번호 목록. 지정하면 그 과목들만 후보로 쓴다 (채팅 과목 선택 카드).
 
     Returns:
         {'plans': [...], 'note': str | None}
@@ -78,7 +79,11 @@ def recommend_timetables(user, year: int, semester: int, payload: dict) -> dict:
     scored_courses = recommend_next_semester_courses(
         user, target_year=year, target_semester=semester,
     )   # list[(score, Course)]
-    top_courses = scored_courses[:CANDIDATE_POOL_SIZE]
+    if course_codes:
+        wanted = set(course_codes)
+        top_courses = [(s, c) for s, c in scored_courses if c.course_code in wanted][:CANDIDATE_POOL_SIZE]
+    else:
+        top_courses = scored_courses[:CANDIDATE_POOL_SIZE]
     if not top_courses:
         return {'plans': [], 'note': Note.INSUFFICIENT_CANDIDATES}
 

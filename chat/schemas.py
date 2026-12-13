@@ -39,6 +39,36 @@ _SOURCE = {
 }
 
 
+# 과목 선택 카드 항목 — 선택 후 앱은 "과목명(학수번호), … 과목으로 시간표 짜줘"를 채팅으로 보낸다.
+# term(선택)은 {year, semester}: 추천 자료의 개설 학기.
+_COURSE_ITEM = {
+    'type': 'object', 'required': ['course_code', 'name', 'category', 'reasons', 'section_count', 'schedule'],
+    'properties': {
+        'course_code': {'type': 'string'},
+        'name': {'type': 'string'},
+        'category': {'type': 'string'},
+        'credits': {'type': 'integer'},
+        'reasons': {'type': 'array', 'items': {'type': 'string'}, 'description': '추천 이유 태그 (최대 2개)'},
+        'section_count': {'type': 'integer', 'description': '개설 분반 수'},
+        'schedule': {'type': 'string', 'description': '대표 분반 시간 (예: "월 13:00 · 수 10:00", "사이버강의", 빈 문자열)'},
+    },
+}
+
+# 대외활동 순위 카드 항목 — id가 있으면 앱 내 상세, url은 '신청 사이트 열기'.
+_CONTEST_ITEM = {
+    'type': 'object', 'required': ['rank', 'title', 'organizer', 'categories', 'end_date', 'url'],
+    'properties': {
+        'rank': {'type': 'integer', 'minimum': 1},
+        'id': {'type': 'integer', 'minimum': 1},
+        'title': {'type': 'string'},
+        'organizer': {'type': 'string'},
+        'categories': {'type': 'array', 'items': {'type': 'string'}},
+        'end_date': {'type': 'string', 'format': 'date', 'nullable': True},
+        'url': {'type': 'string', 'format': 'uri'},
+    },
+}
+
+
 @extend_schema_field({
     'type': 'array',
     'items': {'oneOf': [
@@ -48,6 +78,22 @@ _SOURCE = {
             'sections': {'type': 'array', 'minItems': 1, 'items': _SECTION},
         }),
         _variant('sources', {'items': {'type': 'array', 'minItems': 1, 'items': _SOURCE}}),
+        _variant('course_select', {
+            'title': {'type': 'string'},
+            'max_select': {'type': 'integer', 'minimum': 1},
+            'submit_label': {'type': 'string'},
+            'items': {'type': 'array', 'minItems': 1, 'items': _COURSE_ITEM},
+            'fallback_text': {'type': 'string'},
+        }),
+        _variant('contest_list', {
+            'title': {'type': 'string'},
+            'items': {'type': 'array', 'minItems': 1, 'items': _CONTEST_ITEM},
+            'fallback_text': {'type': 'string'},
+        }),
+        _variant('suggestions', {'items': {'type': 'array', 'minItems': 1, 'items': {
+            'type': 'object', 'required': ['label', 'prompt'],
+            'properties': {'label': {'type': 'string'}, 'prompt': {'type': 'string'}},
+        }}}),
     ]},
     'example': [
         {'type': 'text', 'markdown': '신청 일정을 안내해 드릴게요.'},

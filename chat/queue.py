@@ -145,7 +145,11 @@ def process_turn(user, first, token):
             reply = ChatMessage.objects.create(
                 room_id=room_id, role=ChatMessage.ROLE_ASSISTANT, content=text,
                 blocks=blocks, schema_version=BLOCK_VERSION,
-                referenced_items=[{k: ref[k] for k in ('type', 'title', 'url')} for ref in refs],
+                # 과목(course) 항목은 카드 조립용이라 기존 출처 목록에는 넣지 않는다
+                referenced_items=[
+                    {k: ref[k] for k in ('type', 'title', 'url')}
+                    for ref in refs if ref['type'] in ('notice', 'information')
+                ],
             )
             messages.filter(queue_status=State.PROCESSING).update(queue_status=State.ANSWERED, reply=reply)
         return reply
