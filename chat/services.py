@@ -95,6 +95,13 @@ def classify_and_title(first_user_message: str) -> tuple[str, str]:
     return title, category
 
 
+def _chat_model_options() -> dict:
+    options = {'model': settings.OPENAI_CHAT_MODEL}
+    if settings.OPENAI_CHAT_REASONING_EFFORT:
+        options['reasoning_effort'] = settings.OPENAI_CHAT_REASONING_EFFORT
+    return options
+
+
 def generate_assistant_reply(
     user, history: Iterable[ChatMessage], *, take_queued_messages=None,
 ) -> tuple[str, list[dict]]:
@@ -134,7 +141,7 @@ def generate_assistant_reply(
     for round_index in range(_MAX_TOOL_ROUNDS):
         try:
             response = client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
+                **_chat_model_options(),
                 messages=api_messages,
                 response_format=ANSWER_RESPONSE_FORMAT,
                 tools=TOOLS_SCHEMA,
@@ -170,7 +177,7 @@ def generate_assistant_reply(
     # _MAX_TOOL_ROUNDS 초과 — 마지막으로 tool 없이 한 번 더 호출해 자연어 응답 강제
     try:
         response = client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
+            **_chat_model_options(),
             messages=api_messages,
             response_format=ANSWER_RESPONSE_FORMAT,
             timeout=settings.OPENAI_REQUEST_TIMEOUT,

@@ -995,9 +995,10 @@ class ResponseFormatGuideTests(TestCase):
         from chat.prompts import CHAT_SYSTEM
         self.assertIn('markdown', CHAT_SYSTEM)
         self.assertIn('권장', CHAT_SYSTEM)
-        # 권장 markdown 문법 표식 (굵게 + 링크)
+        # 권장 markdown 문법 표식 (굵게). 검색 결과 링크는 카드가 보여주므로 본문에 쓰지 않게 한다
         self.assertIn('**', CHAT_SYSTEM, 'CHAT_SYSTEM에 굵게 markdown 권장 표식 누락')
-        self.assertIn('[제목](URL)', CHAT_SYSTEM, 'CHAT_SYSTEM에 링크 markdown 권장 표식 누락')
+        self.assertIn('URL은 본문에 쓰지 않습니다', CHAT_SYSTEM)
+        self.assertNotIn('](http', CHAT_SYSTEM)
 
     def test_system_prompt_includes_notices_card_style(self):
         """notices/ai BUILD_CARDS_SYSTEM 톤앤매너 차용 검증."""
@@ -1012,7 +1013,7 @@ class ResponseFormatGuideTests(TestCase):
         self.assertIn('존댓말', CHAT_SYSTEM)
         self.assertIn('반말', CHAT_SYSTEM)  # 반말 금지 명시 표식
         # 예시 블록에 존댓말 표지가 있어야 함 (반말 종결어미가 아닌 ~요/~습니다 형태)
-        self.assertIn('정리해드릴게요', CHAT_SYSTEM)
+        self.assertIn('추천드려요', CHAT_SYSTEM)
         # 예시에서 반말 표현이 사라졌는지 spot check
         self.assertNotIn('정리해줬어', CHAT_SYSTEM)
         self.assertNotIn('찾아볼까?', CHAT_SYSTEM)

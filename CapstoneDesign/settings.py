@@ -263,6 +263,10 @@ SPECTACULAR_SETTINGS = {
 
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
+# 채팅 답변 전용 모델. 공지 처리·분류는 OPENAI_MODEL을 그대로 쓴다.
+OPENAI_CHAT_MODEL = os.getenv('OPENAI_CHAT_MODEL') or OPENAI_MODEL
+# 추론 강도. 비우면 보내지 않는다. gpt-5.6·6.x는 chat completions에서 도구를 쓰려면 'none'이어야 한다.
+OPENAI_CHAT_REASONING_EFFORT = os.getenv('OPENAI_CHAT_REASONING_EFFORT', '')
 # 단계별 본문 truncate 한도 (문자 수 기준 — 한국어는 토큰 ≈ 1.5~2자/토큰).
 # gpt-4o-mini context window는 충분히 크지만 비용/응답속도 위해 자름.
 OPENAI_NOTICE_CONTENT_MAX_CHARS = int(os.getenv('OPENAI_NOTICE_CONTENT_MAX_CHARS', '4000'))

@@ -177,7 +177,38 @@ class AnswerResponseFormatTest(SimpleTestCase):
         self.assertTrue(response_format['json_schema']['strict'])
         self.assertIn('markdown', response_format['json_schema']['schema']['required'])
 
+    @patch('chat.services.get_client')
+    def test_채팅_모델과_추론_강도_설정을_전달한다(self, get_client):
+        create = get_client.return_value.chat.completions.create
+        create.return_value = _mock_text_response('{"markdown":"답"}')
+        with self.settings(OPENAI_CHAT_MODEL='m', OPENAI_CHAT_REASONING_EFFORT='none'):
+            generate_assistant_reply(None, [])
+        self.assertEqual(create.call_args.kwargs['model'], 'm')
+        self.assertEqual(create.call_args.kwargs['reasoning_effort'], 'none')
+        with self.settings(OPENAI_CHAT_REASONING_EFFORT=''):
+            generate_assistant_reply(None, [])
+        self.assertNotIn('reasoning_effort', create.call_args.kwargs)
+
     def test_스키마대로_온_null_값도_처리한다(self):
         content, blocks = build_reply('{"markdown":"답","card":null,"suggestions":null}', [])
         self.assertEqual(content, '답')
         self.assertEqual([b['type'] for b in blocks], ['text'])
+
+
+class NoDuplicateListTest(SimpleTestCase):
+    """카드로 보여주는 검색 결과가 본문 링크·요약 카드에 또 나오지 않는다."""
+
+    INFO = {'type': 'information', 'id': 1, 'title': 'AI 게임잼', 'url': 'https://www.wevity.com/?ix=1'}
+
+    def test_카드에_있는_링크와_요약_카드는_뺀다(self):
+        raw = json.dumps({
+            'markdown': '1건 찾았어요.\n[자세히 보기](https://www.wevity.com/?ix=1)\n[학교](https://www.mju.ac.kr)',
+            'card': {'sections': [{'heading': None, 'bullets': ['AI 게임잼']}]}, 'suggestions': None,
+        })
+        _, blocks = build_reply(raw, [self.INFO])
+        self.assertEqual([b['type'] for b in blocks], ['text', 'contest_list'])
+        self.assertEqual(blocks[0]['markdown'], '1건 찾았어요.\n[학교](https://www.mju.ac.kr)')
+
+    def test_목록_카드가_없으면_요약_카드를_유지한다(self):
+        _, blocks = build_reply('{"markdown":"답","card":{"sections":[{"bullets":["a"]}]}}', [])
+        self.assertEqual([b['type'] for b in blocks], ['text', 'card'])

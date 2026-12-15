@@ -5,6 +5,7 @@
 서버가 도구 실행 결과(refs)로 조립한다 — ID·링크를 모델이 지어내지 않게 하기 위함.
 """
 import json
+import re
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, StringConstraints, ValidationError
@@ -21,14 +22,15 @@ COURSE_SELECT_MAX = 10
 CONTEST_LIST_TITLE = '맞춤 대외활동'
 MAX_SUGGESTIONS = 3
 MAX_REASON_TAGS = 2
+_MD_LINK = re.compile(r'\[([^\]]*)\]\(([^)\s]+)\)')
 BLOCK_PROMPT = """최종 답변은 JSON 객체로 반환하세요.
 markdown에는 사용자가 바로 읽을 답변 문단을 작성하세요.
 요약 항목이 있으면 card에 {"sections":[{"bullets":["항목"]}]}를
 넣으세요. 섹션에 heading을 추가할 수 있습니다. 요약 항목이 없으면 card를 생략하세요. 카드 제목은 서버가 붙입니다.
-검색 결과 예시의 제목과 목록은 card로 표현하고 markdown에 중복하지 마세요.
 markdown 안에는 굵게와 줄바꿈만 사용하세요. 출처 링크와 이동 액션은 서버가 추가합니다.
 get_next_semester_courses 결과의 과목 목록은 앱이 선택 카드로, search_information 결과 목록은 앱이 순위 카드로 보여줍니다.
-이 두 목록은 markdown과 card에 하나씩 나열하지 말고, 현재 상황 브리핑과 눈여겨볼 항목 2~3개의 이유만 문장으로 쓰세요.
+search_notices 결과는 앱이 출처 목록으로 보여줍니다.
+이 목록들은 markdown과 card에 하나씩 나열하지 말고, 현재 상황 브리핑과 눈여겨볼 항목 2~3개의 이유만 문장으로 쓰세요.
 suggestions에는 사용자가 이어서 물어볼 만한 짧은 질문을 최대 3개 넣으세요 (예: "전공필수만 다시 추천해줘"). 없으면 생략하세요."""
 
 # 모델이 markdown을 빼고 card 내용만 보내는 경우가 있어, 답변 형식을 OpenAI 구조화 출력으로 강제한다.
@@ -158,6 +160,18 @@ def _contest_list_block(infos: list[dict]) -> dict | None:
     }
 
 
+def _strip_ref_links(markdown, refs):
+    """카드·출처에 이미 있는 링크를 본문에서 뺀다. 링크만 있던 줄은 줄째로 지운다."""
+    urls = {ref['url'] for ref in refs if ref.get('url')}
+    out = []
+    for line in markdown.split('\n'):
+        stripped = _MD_LINK.sub(lambda m: '' if m.group(2) in urls else m.group(0), line)
+        if stripped != line and not stripped.strip(' -*·/|'):
+            continue
+        out.append(stripped.rstrip() if stripped != line else line)
+    return '\n'.join(out).strip() or markdown
+
+
 def build_reply(raw, refs):
     """검증된 본문과 DB 검색 결과로 (content, blocks)를 구성한다."""
     try:
@@ -172,6 +186,11 @@ def build_reply(raw, refs):
         if not isinstance(fallback, str) or not fallback.strip():
             raise AIResponseParseError('표시할 수 있는 답변 본문이 없습니다.')
         answer = Answer(markdown=fallback)
+
+    # 목록 카드가 붙는 답변에서는 같은 목록을 담은 요약 카드를 뺀다 (모델이 지시를 어겨도 두 번 보이지 않게)
+    if any(r['type'] in ('course', 'information') for r in refs):
+        answer.card = None
+    answer.markdown = _strip_ref_links(answer.markdown, refs)
 
     lines = [answer.markdown]
     blocks = [{'type': 'text', 'markdown': answer.markdown}]
