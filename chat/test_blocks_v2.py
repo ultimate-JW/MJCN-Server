@@ -1,9 +1,10 @@
 """B02 블록 v2 — 과목 선택 카드·대외활동 순위 카드·추천 질문 (chat-block-ui-design.md)."""
 import json
 from datetime import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from information.models import Information
@@ -12,7 +13,7 @@ from timetables.tests import _add_schedule, _make_course, _make_offering, _make_
 
 from .blocks import COURSE_SELECT_MAX, build_reply, course_select_message
 from .models import ChatMessage, ChatRoom
-from .services import _accumulate_refs
+from .services import _accumulate_refs, generate_assistant_reply
 from .tests import _mock_text_response, _mock_tool_call_response, make_user, messages_url
 from .tools import _search_information, dispatch_tool_call
 
@@ -157,3 +158,26 @@ class TimetableCourseCodesTests(TestCase):
         })
         self.assertEqual(engine.call_args.kwargs['course_codes'], ['CS301', 'GE100'])
         self.assertEqual(result['selected_course_codes'], ['CS301', 'GE100'])
+
+
+class AnswerResponseFormatTest(SimpleTestCase):
+    """모델이 markdown 없이 card만 보내 503이 나던 문제 — 답변 호출은 스키마를 강제해야 한다."""
+
+    @patch('chat.services.get_client')
+    def test_답변_호출은_markdown을_필수로_강제한다(self, get_client):
+        create = get_client.return_value.chat.completions.create
+        create.return_value = SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason='stop', message=SimpleNamespace(content='{"markdown":"안녕하세요"}', tool_calls=None),
+        )])
+        with patch('chat.services.prompts.build_user_context', return_value=''):
+            generate_assistant_reply(None, [])
+
+        response_format = create.call_args.kwargs['response_format']
+        self.assertEqual(response_format['type'], 'json_schema')
+        self.assertTrue(response_format['json_schema']['strict'])
+        self.assertIn('markdown', response_format['json_schema']['schema']['required'])
+
+    def test_스키마대로_온_null_값도_처리한다(self):
+        content, blocks = build_reply('{"markdown":"답","card":null,"suggestions":null}', [])
+        self.assertEqual(content, '답')
+        self.assertEqual([b['type'] for b in blocks], ['text'])

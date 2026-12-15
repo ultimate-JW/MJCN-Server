@@ -31,6 +31,49 @@ get_next_semester_courses 결과의 과목 목록은 앱이 선택 카드로, se
 이 두 목록은 markdown과 card에 하나씩 나열하지 말고, 현재 상황 브리핑과 눈여겨볼 항목 2~3개의 이유만 문장으로 쓰세요.
 suggestions에는 사용자가 이어서 물어볼 만한 짧은 질문을 최대 3개 넣으세요 (예: "전공필수만 다시 추천해줘"). 없으면 생략하세요."""
 
+# 모델이 markdown을 빼고 card 내용만 보내는 경우가 있어, 답변 형식을 OpenAI 구조화 출력으로 강제한다.
+# strict 모드는 모든 키를 required로 요구하므로 생략 가능한 값은 null로 받는다.
+ANSWER_RESPONSE_FORMAT = {
+    'type': 'json_schema',
+    'json_schema': {
+        'name': 'chat_answer',
+        'strict': True,
+        'schema': {
+            'type': 'object',
+            'properties': {
+                'markdown': {'type': 'string', 'description': '사용자가 바로 읽을 답변 문단. 비울 수 없다.'},
+                'card': {
+                    'anyOf': [
+                        {
+                            'type': 'object',
+                            'properties': {
+                                'sections': {
+                                    'type': 'array',
+                                    'items': {
+                                        'type': 'object',
+                                        'properties': {
+                                            'heading': {'type': ['string', 'null']},
+                                            'bullets': {'type': 'array', 'items': {'type': 'string'}},
+                                        },
+                                        'required': ['heading', 'bullets'],
+                                        'additionalProperties': False,
+                                    },
+                                },
+                            },
+                            'required': ['sections'],
+                            'additionalProperties': False,
+                        },
+                        {'type': 'null'},
+                    ],
+                },
+                'suggestions': {'type': ['array', 'null'], 'items': {'type': 'string'}},
+            },
+            'required': ['markdown', 'card', 'suggestions'],
+            'additionalProperties': False,
+        },
+    },
+}
+
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 

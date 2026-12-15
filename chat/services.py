@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from notices.ai.client import AIClientError, AIResponseParseError, get_client
 
 from . import prompts
-from .blocks import BLOCK_PROMPT
+from .blocks import ANSWER_RESPONSE_FORMAT, BLOCK_PROMPT
 from .models import CHAT_CATEGORIES, ChatMessage
 from .tools import TOOLS_SCHEMA, dispatch_tool_call, serialize_tool_result
 
@@ -136,7 +136,7 @@ def generate_assistant_reply(
             response = client.chat.completions.create(
                 model=settings.OPENAI_MODEL,
                 messages=api_messages,
-                response_format={'type': 'json_object'},
+                response_format=ANSWER_RESPONSE_FORMAT,
                 tools=TOOLS_SCHEMA,
                 timeout=settings.OPENAI_REQUEST_TIMEOUT,
             )
@@ -172,7 +172,7 @@ def generate_assistant_reply(
         response = client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=api_messages,
-            response_format={'type': 'json_object'},
+            response_format=ANSWER_RESPONSE_FORMAT,
             timeout=settings.OPENAI_REQUEST_TIMEOUT,
         )
     except Exception as e:
